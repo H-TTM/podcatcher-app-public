@@ -103,10 +103,18 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                         NavigationBarItem(
                             selected = backStack?.destination?.hierarchy?.any { it.route == tab.route } == true,
                             onClick = {
-                                nav.navigate(tab.route) {
-                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
+                                // Close any podcast / episode / settings pages first, so a tab
+                                // always lands on its own top-level screen.
+                                val tabRoutes = tabs.map { it.route }
+                                while (nav.currentDestination?.route !in tabRoutes && nav.previousBackStackEntry != null) {
+                                    nav.popBackStack()
+                                }
+                                if (nav.currentDestination?.route != tab.route) {
+                                    nav.navigate(tab.route) {
+                                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
                                 }
                             },
                             icon = { Icon(tab.icon, contentDescription = null) },

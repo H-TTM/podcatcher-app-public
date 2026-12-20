@@ -39,6 +39,7 @@ import app.podcatcher.data.db.EpisodeEntity
 import app.podcatcher.ui.Artwork
 import app.podcatcher.ui.EpisodeActions
 import app.podcatcher.ui.DownloadButton
+import androidx.compose.ui.unit.sp
 import app.podcatcher.ui.EpisodeArtwork
 import app.podcatcher.playback.DownloadStatus
 import androidx.compose.material.icons.filled.Delete
@@ -241,29 +242,33 @@ private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: Epi
         EpisodeArtwork(ep.imageUrl, 72.dp, played, corner = 8.dp)
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
             Text(
-                formatAge(ep.pubDate),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
                 ep.title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 20.sp),
                 color = when {
                     isCurrent -> MaterialTheme.colorScheme.primary
                     played -> MaterialTheme.colorScheme.onSurfaceVariant
                     else -> MaterialTheme.colorScheme.onSurface
                 },
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(vertical = 2.dp),
             )
-            episodeLength(ep, ctx)?.let {
-                Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (progress != null) ListenProgressBar(progress, Modifier.padding(top = 6.dp))
+            if (progress != null) ListenProgressBar(progress, Modifier.padding(top = 8.dp))
         }
         if (ctx.queueEnabled) QueueButton(ep, ctx, actions)
-        DownloadButton(download, onDownload = { actions.download(ep) }, onRemove = { actions.removeDownload(ep.id) })
+        // Age above the download button, length below it.
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(start = 8.dp)) {
+            Text(
+                formatAge(ep.pubDate),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            DownloadButton(download, onDownload = { actions.download(ep) }, onRemove = { actions.removeDownload(ep.id) })
+            Text(
+                episodeLength(ep, ctx).orEmpty(),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More options") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
