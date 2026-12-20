@@ -25,14 +25,30 @@ android {
         applicationId = "app.podcatcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.0"
+        // CI sets these per build so each release is a newer version.
+        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 4
+        versionName = System.getenv("VERSION_NAME") ?: "2.0"
         buildConfigField("String", "PODCASTINDEX_API_KEY", "\"${secret("PODCASTINDEX_API_KEY")}\"")
         buildConfigField("String", "PODCASTINDEX_API_SECRET", "\"${secret("PODCASTINDEX_API_SECRET")}\"")
     }
 
+    // One key for local and CI builds, so updates always install over the existing app.
+    // CI writes the key from the SIGNING_KEYSTORE_BASE64 repository secret; it is never committed.
+    signingConfigs {
+        create("shared") {
+            storeFile = file(System.getenv("SIGNING_KEYSTORE") ?: "${System.getProperty("user.home")}/.android/debug.keystore")
+            storePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: "android"
+            keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "androiddebugkey"
+            keyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: "android"
+        }
+    }
+
     buildTypes {
-        release { isMinifyEnabled = false }
+        debug { signingConfig = signingConfigs.getByName("shared") }
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("shared")
+        }
     }
     buildFeatures {
         compose = true
