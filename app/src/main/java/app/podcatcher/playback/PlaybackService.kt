@@ -27,7 +27,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.launch
 
-const val SEEK_BACK_MS = 10_000L
+const val SEEK_BACK_MS = 30_000L
 const val SEEK_FORWARD_MS = 30_000L
 
 /**
@@ -96,8 +96,8 @@ class PlaybackService : MediaSessionService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val skipBack = CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
-            .setDisplayName("Back 10 seconds")
+        val skipBack = CommandButton.Builder(CommandButton.ICON_SKIP_BACK_30)
+            .setDisplayName("Back 30 seconds")
             .setPlayerCommand(Player.COMMAND_SEEK_BACK)
             .setSlots(CommandButton.SLOT_BACK)
             .build()
@@ -107,7 +107,7 @@ class PlaybackService : MediaSessionService() {
             .setSlots(CommandButton.SLOT_FORWARD)
             .build()
 
-        session = MediaSession.Builder(this, player)
+        session = MediaSession.Builder(this, SkipButtonsPlayer(player))
             .setSessionActivity(sessionActivity)
             .setCallback(SessionCallback())
             .setMediaButtonPreferences(ImmutableList.of(skipBack, skipForward))

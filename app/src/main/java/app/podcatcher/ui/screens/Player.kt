@@ -16,7 +16,7 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
@@ -137,7 +137,7 @@ fun NowPlayingSheet(state: PlayerUiState, player: PlayerController, onDismiss: (
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 IconButton(onClick = player::seekBack, modifier = Modifier.size(56.dp)) {
-                    Icon(Icons.Filled.Replay10, "Back 10 seconds", Modifier.size(36.dp))
+                    Icon(Icons.Filled.Replay30, "Back 30 seconds", Modifier.size(36.dp))
                 }
                 FilledIconButton(onClick = player::togglePlayPause, modifier = Modifier.size(76.dp)) {
                     if (state.isBuffering) CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
