@@ -96,7 +96,14 @@ fun NowPlayingSheet(state: PlayerUiState, player: PlayerController, onDismiss: (
     val surface = MaterialTheme.colorScheme.surface
     val top = tint?.copy(alpha = 0.45f)?.compositeOver(surface) ?: surface
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = top) {
+    // The sheet's background is tinted with the artwork colour, so set the text/icon colour
+    // explicitly; otherwise it falls back to a colour that can vanish against the tint.
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = top,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
