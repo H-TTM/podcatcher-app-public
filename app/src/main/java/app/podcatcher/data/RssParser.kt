@@ -25,6 +25,8 @@ data class ParsedEpisode(
     val durationSec: Long,
     val description: String?,
     val imageUrl: String?,
+    val transcriptUrl: String? = null,
+    val transcriptType: String? = null,
 )
 
 /** Streaming RSS 2.0 + iTunes-namespace parser. */
@@ -47,6 +49,7 @@ object RssParser {
         var inChannelImage = false
         var iTitle = ""; var iGuid: String? = null; var iUrl: String? = null; var iType: String? = null
         var iDate = 0L; var iDur = 0L; var iDesc: String? = null; var iImage: String? = null
+        var iTranscript: Pair<String, String>? = null // url to type; the best timed format wins
 
         var event = p.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
@@ -55,7 +58,7 @@ object RssParser {
                     "item" -> {
                         inItem = true
                         iTitle = ""; iGuid = null; iUrl = null; iType = null
-                        iDate = 0; iDur = 0; iDesc = null; iImage = null
+                        iDate = 0; iDur = 0; iDesc = null; iImage = null; iTranscript = null
                     }
                     "image" -> if (!inItem) inChannelImage = true
                     "url" -> if (inChannelImage && !inItem) {
@@ -73,6 +76,13 @@ object RssParser {
                         val t = text(p)
                         if (inItem) iTitle = t
                         else if (!inChannelImage && title.isEmpty()) title = t
+                    }
+                    "podcast:transcript" -> if (inItem) {
+                        val url = p.getAttributeValue(null, "url")
+                        val type = p.getAttributeValue(null, "type")?.lowercase(Locale.US).orEmpty()
+                        if (!url.isNullOrBlank() && transcriptRank(type, url) > (iTranscript?.let { transcriptRank(it.second, it.first) } ?: 0)) {
+                            iTranscript = url to type
+                        }
                     }
                     "guid" -> if (inItem) iGuid = text(p)
                     "pubdate" -> if (inItem) iDate = parseDate(text(p))
@@ -99,6 +109,8 @@ object RssParser {
                                 durationSec = iDur,
                                 description = iDesc,
                                 imageUrl = iImage,
+                                transcriptUrl = iTranscript?.first,
+                                transcriptType = iTranscript?.second,
                             )
                         }
                     }
@@ -108,6 +120,14 @@ object RssParser {
             event = p.next()
         }
         return ParsedFeed(title.trim(), author?.trim(), description, image, episodes)
+    }
+
+    /** Only transcripts with timings are useful for skipping; 0 means unusable. */
+    private fun transcriptRank(type: String, url: String): Int = when {
+        type.contains("json") || url.endsWith(".json") -> 3
+        type.contains("vtt") || url.endsWith(".vtt") -> 2
+        type.contains("subrip") || type.contains("srt") || url.endsWith(".srt") -> 1
+        else -> 0
     }
 
     private fun text(p: XmlPullParser): String = try {

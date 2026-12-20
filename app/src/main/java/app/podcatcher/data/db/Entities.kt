@@ -28,6 +28,9 @@ data class EpisodeEntity(
     val durationSec: Long,
     val description: String?,
     val imageUrl: String?,
+    /** A timed transcript (Podcasting 2.0 JSON, WebVTT or SRT) published in the feed, if any. */
+    val transcriptUrl: String? = null,
+    val transcriptType: String? = null,
 )
 
 /** "Up next" queue. The episode is stored as JSON so the queue works for any podcast, subscribed or not. */

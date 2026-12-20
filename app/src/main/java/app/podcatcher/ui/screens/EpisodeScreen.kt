@@ -1,5 +1,6 @@
 package app.podcatcher.ui.screens
 
+import app.podcatcher.ui.TranscriptTag
 import androidx.compose.material3.TextButton
 import app.podcatcher.ads.AdScanStatus
 import app.podcatcher.playback.DownloadStatus
@@ -130,6 +131,7 @@ fun EpisodeScreen(
                     }
                 }
             }
+            if (ep.transcriptUrl != null) TranscriptTag(Modifier.padding(start = 16.dp, top = 8.dp))
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             if (notes != null) {
                 Text(notes, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 16.dp))

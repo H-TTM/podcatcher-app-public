@@ -1,5 +1,6 @@
 package app.podcatcher.ui
 
+import androidx.compose.material.icons.outlined.Subtitles
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,6 +57,7 @@ import androidx.core.text.HtmlCompat
 import androidx.palette.graphics.Palette
 import app.podcatcher.ads.AdScan
 import app.podcatcher.ads.AdScanStatus
+import app.podcatcher.ads.AdSource
 import app.podcatcher.data.db.EpisodeEntity
 import app.podcatcher.data.db.EpisodeStateEntity
 import app.podcatcher.playback.DownloadItem
@@ -99,9 +101,21 @@ fun adStatusText(scan: AdScan?): String? = when (scan?.status) {
     AdScanStatus.WAITING -> "Waiting to check for ads"
     AdScanStatus.ANALYSING -> "Checking for ads…"
     AdScanStatus.FAILED -> "Ad check failed" + (scan.error?.let { ": $it" } ?: "")
-    AdScanStatus.DONE -> if (scan.segments.isEmpty()) "No ads found" else {
+    AdScanStatus.DONE -> (if (scan.segments.isEmpty()) "No ads found" else {
         val n = scan.segments.size
         "$n ad${if (n == 1) "" else "s"} skipped · " + formatAdLength(scan.totalMs)
+    }) + if (scan.source == AdSource.FEED_TRANSCRIPT) " · from show's transcript" else ""
+}
+
+/** Small "Transcript" tag for episodes whose feed publishes a timed transcript. */
+@Composable
+fun TranscriptTag(modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Subtitles, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.tertiary)
+        Text(
+            "Transcript", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.padding(start = 4.dp),
+        )
     }
 }
 

@@ -152,7 +152,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
             }
             composable("downloads") { DownloadsScreen(ctx, actions) }
             composable("settings") { SettingsScreen(
-                    container.credentials, container.settings,
+                    container.credentials, container.settings, repo.transcriptCounts(),
                     onAdKeysSaved = {
                         container.adScanner.scanMissing(
                             downloads.values.filter { it.status == DownloadStatus.COMPLETED }.map { it.id }

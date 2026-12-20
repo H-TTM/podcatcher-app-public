@@ -1,5 +1,12 @@
 package app.podcatcher.ui.screens
 
+import kotlinx.coroutines.flow.Flow
+import app.podcatcher.data.db.TranscriptCount
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,7 +47,16 @@ import androidx.compose.ui.Alignment
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
-fun SettingsScreen(credentials: ApiCredentials, settings: AppSettings, onAdKeysSaved: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(
+    credentials: ApiCredentials,
+    settings: AppSettings,
+    transcriptCountsFlow: Flow<List<TranscriptCount>>,
+    onAdKeysSaved: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val countsFlow = remember(transcriptCountsFlow) { transcriptCountsFlow }
+    val transcriptCounts by countsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    var showTranscriptShows by rememberSaveable { mutableStateOf(false) }
     val queueEnabled by settings.queueEnabled.collectAsStateWithLifecycle()
     val adSkip by settings.adSkipEnabled.collectAsStateWithLifecycle()
     val adWifiOnly by settings.adWifiOnly.collectAsStateWithLifecycle()
@@ -71,17 +87,22 @@ fun SettingsScreen(credentials: ApiCredentials, settings: AppSettings, onAdKeysS
             }
             SwitchRow(
                 "Skip ads",
-                "After an episode downloads, AI finds the ads in it and the player skips them. Uses your Deepgram " +
-                    "(transcription) and Anthropic (Claude) keys; the episode audio is sent to Deepgram and the transcript to Anthropic. " +
-                    "Roughly 25–45p per hour-long episode, paid to them directly.",
+                "After an episode downloads, Claude reads its transcript, finds the ads and the player skips them. " +
+                    "If the podcast publishes a transcript in its feed, that's used for free and Claude costs under 1p. " +
+                    "Otherwise the episode is sent to Deepgram to transcribe, about 25–45p per hour, paid to them directly.",
                 adSkip, settings::setAdSkipEnabled,
             )
             if (adSkip) {
                 SwitchRow("Only on Wi-Fi", "Uploading an episode uses about 50 MB of data.", adWifiOnly, settings::setAdWifiOnly)
-                KeyField("Deepgram API key", deepgramKey) { deepgramKey = it; adKeysSaved = false }
-                TextButton(onClick = { uriHandler.openUri("https://console.deepgram.com/signup") }) { Text("Get a key at deepgram.com") }
-                KeyField("Anthropic API key", anthropicKey) { anthropicKey = it; adKeysSaved = false }
+                TranscriptSummary(transcriptCounts, showTranscriptShows) { showTranscriptShows = !showTranscriptShows }
+                KeyField("Anthropic API key (required)", anthropicKey) { anthropicKey = it; adKeysSaved = false }
                 TextButton(onClick = { uriHandler.openUri("https://platform.claude.com/settings/keys") }) { Text("Get a key at platform.claude.com") }
+                KeyField("Deepgram API key (optional)", deepgramKey) { deepgramKey = it; adKeysSaved = false }
+                Text(
+                    "Only used for episodes without a usable transcript in the feed.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = { uriHandler.openUri("https://console.deepgram.com/signup") }) { Text("Get a key at deepgram.com") }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 24.dp)) {
                     Button(
                         onClick = {
@@ -89,7 +110,7 @@ fun SettingsScreen(credentials: ApiCredentials, settings: AppSettings, onAdKeysS
                             adKeysSaved = true
                             onAdKeysSaved()
                         },
-                        enabled = deepgramKey.isNotBlank() && anthropicKey.isNotBlank() &&
+                        enabled = anthropicKey.isNotBlank() &&
                             (deepgramKey.trim() != credentials.deepgramKey || anthropicKey.trim() != credentials.anthropicKey),
                     ) { Text("Save keys") }
                     if (adKeysSaved) Text("Saved. Downloaded episodes will be checked.", modifier = Modifier.padding(start = 12.dp),
@@ -168,4 +189,49 @@ private fun KeyField(label: String, value: String, onChange: (String) -> Unit) {
         },
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+/** How many episodes of your shows come with a transcript in the feed, with a per-show breakdown. */
+@Composable
+private fun TranscriptSummary(counts: List<TranscriptCount>, expanded: Boolean, onToggle: () -> Unit) {
+    val total = counts.sumOf { it.total }
+    val withTranscript = counts.sumOf { it.withTranscript }
+    val shows = counts.count { it.withTranscript > 0 }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 16.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+            .clickable(enabled = counts.isNotEmpty(), onClick = onToggle)
+            .padding(12.dp),
+    ) {
+        Text("Transcripts in your feeds", style = MaterialTheme.typography.titleSmall)
+        Text(
+            if (counts.isEmpty()) "Subscribe to some podcasts to see how many publish transcripts."
+            else "$withTranscript of $total episodes have one, from $shows of ${counts.size} shows. " +
+                if (expanded) "Tap to hide." else "Tap to see which.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (expanded) {
+            counts.forEach { c ->
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Text(c.podcastTitle, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(
+                        "${c.withTranscript} / ${c.total}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (c.withTranscript > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 12.dp),
+                    )
+                }
+            }
+            Text(
+                "Counts update when your podcasts refresh (pull down on Home).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
 }

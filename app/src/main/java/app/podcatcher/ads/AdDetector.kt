@@ -7,6 +7,9 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.ContentMetadata
+import android.media.MediaDataSource
+import android.media.MediaMetadataRetriever
+import app.podcatcher.USER_AGENT
 import app.podcatcher.data.db.EpisodeEntity
 import app.podcatcher.ui.stripHtml
 import com.anthropic.client.okhttp.AnthropicOkHttpClient
@@ -34,6 +37,10 @@ import java.util.concurrent.TimeUnit
 
 private const val CLAUDE_MODEL = "claude-haiku-5-5"
 
+private const val MAX_TRANSCRIPT_GAP_SEC = 45.0
+
+private typealias Line = TranscriptLine
+
 class AdDetectionException(message: String) : Exception(message)
 
 /**
@@ -49,14 +56,79 @@ class AdDetector(private val http: OkHttpClient) {
         .callTimeout(20, TimeUnit.MINUTES)
         .build()
 
-    private data class Line(val startSec: Double, val endSec: Double, val text: String)
+    data class Result(val segments: List<AdSegment>, val source: AdSource)
 
-    suspend fun detect(episode: EpisodeEntity, cache: Cache, deepgramKey: String, anthropicKey: String): List<AdSegment> =
+    /**
+     * Uses the podcast's own transcript when the feed has one whose timings fit the downloaded file
+     * (free); otherwise transcribes the file with Deepgram.
+     */
+    suspend fun detect(episode: EpisodeEntity, cache: Cache, deepgramKey: String, anthropicKey: String): Result =
         withContext(Dispatchers.IO) {
-            val lines = transcribe(episode, cache, deepgramKey)
-            if (lines.isEmpty()) return@withContext emptyList()
-            findAds(episode, lines, anthropicKey)
+            var source = AdSource.FEED_TRANSCRIPT
+            val lines = feedTranscript(episode, cache) ?: run {
+                if (deepgramKey.isBlank()) {
+                    throw AdDetectionException(
+                        if (episode.transcriptUrl == null) "No transcript in the feed. Add a Deepgram key to check this one"
+                        else "Feed transcript doesn't match this download. Add a Deepgram key to check this one"
+                    )
+                }
+                source = AdSource.DEEPGRAM
+                transcribe(episode, cache, deepgramKey)
+            }
+            if (lines.isEmpty()) return@withContext Result(emptyList(), source)
+            Result(findAds(episode, lines, anthropicKey), source)
         }
+
+    /** The feed's timed transcript, or null if there isn't one or its timings don't fit this download. */
+    private fun feedTranscript(episode: EpisodeEntity, cache: Cache): List<Line>? {
+        val url = episode.transcriptUrl ?: return null
+        val lines = runCatching {
+            http.newCall(Request.Builder().url(url).header("User-Agent", USER_AGENT).build()).execute().use { r ->
+                if (!r.isSuccessful) return null
+                FeedTranscript.parse(r.body?.string().orEmpty(), episode.transcriptType)
+            }
+        }.getOrNull()
+        if (lines.isNullOrEmpty()) return null
+        // Ads inserted at download time aren't in the publisher's transcript and shift every timing after
+        // them. If the file is much longer than the transcript, the timings can't be trusted.
+        val audioSec = audioDurationSec(cache, episode.audioUrl) ?: return null
+        val gap = audioSec - lines.last().endSec
+        return if (gap in -15.0..MAX_TRANSCRIPT_GAP_SEC) lines else null
+    }
+
+    private fun audioDurationSec(cache: Cache, url: String): Double? {
+        val length = ContentMetadata.getContentLength(cache.getContentMetadata(url))
+        if (length <= 0) return null
+        val source = object : MediaDataSource() {
+            override fun getSize() = length
+            override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                if (position >= length || size == 0) return -1
+                val ds = CacheDataSource(cache, null)
+                try {
+                    ds.open(DataSpec.Builder().setUri(url).setPosition(position).setLength(minOf(size.toLong(), length - position)).build())
+                    var total = 0
+                    while (total < size) {
+                        val read = ds.read(buffer, offset + total, size - total)
+                        if (read < 0) break
+                        total += read
+                    }
+                    return if (total == 0) -1 else total
+                } finally {
+                    ds.close()
+                }
+            }
+            override fun close() {}
+        }
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(source)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let { it / 1000.0 }
+        } catch (_: Exception) {
+            null
+        } finally {
+            retriever.release()
+        }
+    }
 
     /** Uploads the downloaded file itself (not the feed URL), so the ads analysed are the ones you'll hear. */
     private fun transcribe(episode: EpisodeEntity, cache: Cache, key: String): List<Line> {

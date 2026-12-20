@@ -12,6 +12,7 @@ import app.podcatcher.data.PodcastIndexApi
 import app.podcatcher.data.PodcastRepository
 import app.podcatcher.data.db.AppDatabase
 import app.podcatcher.data.db.MIGRATION_1_2
+import app.podcatcher.data.db.MIGRATION_2_3
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import app.podcatcher.playback.DownloadTracker
@@ -42,7 +43,7 @@ class AppContainer(private val app: Application) {
         .build()
 
     private val db = Room.databaseBuilder(app, AppDatabase::class.java, "podcasts.db")
-        .addMigrations(MIGRATION_1_2)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
         .build()
 
     val credentials = ApiCredentials(app)

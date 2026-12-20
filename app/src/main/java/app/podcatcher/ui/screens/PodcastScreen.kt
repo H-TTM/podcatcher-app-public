@@ -1,5 +1,6 @@
 package app.podcatcher.ui.screens
 
+import app.podcatcher.ui.TranscriptTag
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -254,6 +255,7 @@ private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: Epi
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (ep.transcriptUrl != null) TranscriptTag(Modifier.padding(top = 4.dp))
             if (progress != null) ListenProgressBar(progress, Modifier.padding(top = 8.dp))
         }
         if (ctx.queueEnabled) QueueButton(ep, ctx, actions)

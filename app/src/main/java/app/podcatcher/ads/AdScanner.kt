@@ -28,7 +28,8 @@ class AdScanner(
     private val settings: AppSettings,
     private val credentials: ApiCredentials,
 ) {
-    val isConfigured: Boolean get() = credentials.deepgramKey.isNotBlank() && credentials.anthropicKey.isNotBlank()
+    /** Claude is required; Deepgram is only needed for episodes without a usable feed transcript. */
+    val isConfigured: Boolean get() = credentials.anthropicKey.isNotBlank()
 
     /** Called when a download finishes. */
     fun onDownloaded(id: String) {
@@ -76,20 +77,21 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             store.remove(id)
             return Result.failure()
         }
-        val episode = runCatching {
+        // Prefer the stored episode: it has the feed's transcript link, which older downloads didn't record.
+        val episode = app.repository.findEpisode(id) ?: runCatching {
             Json { ignoreUnknownKeys = true }.decodeFromString(EpisodeEntity.serializer(), String(download.request.data))
         }.getOrNull() ?: return Result.failure()
 
         val creds = app.credentials
-        if (creds.deepgramKey.isBlank() || creds.anthropicKey.isBlank()) {
-            store.set(id, AdScan(AdScanStatus.FAILED, error = "Add your API keys in Settings"))
+        if (creds.anthropicKey.isBlank()) {
+            store.set(id, AdScan(AdScanStatus.FAILED, error = "Add your Anthropic key in Settings"))
             return Result.failure()
         }
 
         store.set(id, AdScan(AdScanStatus.ANALYSING))
         return try {
-            val segments = app.adDetector.detect(episode, media.downloadCache, creds.deepgramKey, creds.anthropicKey)
-            store.set(id, AdScan(AdScanStatus.DONE, segments))
+            val result = app.adDetector.detect(episode, media.downloadCache, creds.deepgramKey, creds.anthropicKey)
+            store.set(id, AdScan(AdScanStatus.DONE, result.segments, source = result.source))
             Result.success()
         } catch (e: AdDetectionException) {
             store.set(id, AdScan(AdScanStatus.FAILED, error = e.message))

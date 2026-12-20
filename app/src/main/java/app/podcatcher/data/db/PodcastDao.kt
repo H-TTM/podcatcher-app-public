@@ -51,6 +51,14 @@ interface PodcastDao {
     )
     fun latestEpisodes(limit: Int): Flow<List<EpisodeEntity>>
 
+    @Query(
+        "SELECT s.title AS podcastTitle, COUNT(e.id) AS total, " +
+            "SUM(CASE WHEN e.transcriptUrl IS NOT NULL THEN 1 ELSE 0 END) AS withTranscript " +
+            "FROM subscriptions s INNER JOIN episodes e ON e.feedUrl = s.feedUrl " +
+            "GROUP BY s.feedUrl ORDER BY withTranscript DESC, s.title COLLATE NOCASE"
+    )
+    fun transcriptCounts(): Flow<List<TranscriptCount>>
+
     @Query("SELECT * FROM episodes WHERE id = :id")
     suspend fun episode(id: String): EpisodeEntity?
 
@@ -103,11 +111,21 @@ data class SubscriptionWithLatest(
 
 @Database(
     entities = [SubscriptionEntity::class, EpisodeEntity::class, QueueEntity::class, EpisodeStateEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun podcastDao(): PodcastDao
+}
+
+data class TranscriptCount(val podcastTitle: String, val total: Int, val withTranscript: Int)
+
+/** Adds the feed's transcript link to stored episodes (filled in on the next refresh). */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `episodes` ADD COLUMN `transcriptUrl` TEXT")
+        db.execSQL("ALTER TABLE `episodes` ADD COLUMN `transcriptType` TEXT")
+    }
 }
 
 /** Keeps existing subscriptions when upgrading from version 1.x of the app. */
