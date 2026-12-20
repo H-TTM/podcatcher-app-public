@@ -16,7 +16,10 @@ data class AdSegment(val startMs: Long, val endMs: Long, val label: String = "")
 enum class AdScanStatus { WAITING, ANALYSING, DONE, FAILED }
 
 /** Where the transcript came from: the podcast's own feed (free) or Deepgram. */
-enum class AdSource { FEED_TRANSCRIPT, DEEPGRAM }
+enum class AdSource { FEED_TRANSCRIPT, DEEPGRAM, GEMINI }
+
+/** Which service handles episodes without a usable feed transcript. */
+enum class AdProvider { GEMINI, DEEPGRAM_CLAUDE }
 
 @Serializable
 data class AdScan(
@@ -24,6 +27,7 @@ data class AdScan(
     val segments: List<AdSegment> = emptyList(),
     val error: String? = null,
     val source: AdSource? = null,
+    val usage: Usage? = null,
 ) {
     val totalMs: Long get() = segments.sumOf { it.endMs - it.startMs }
 }

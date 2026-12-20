@@ -1,5 +1,6 @@
 package app.podcatcher
 
+import app.podcatcher.ads.UsageTracker
 import android.app.Application
 import android.content.Context
 import androidx.room.Room
@@ -53,6 +54,7 @@ class AppContainer(private val app: Application) {
     val repository = PodcastRepository(api, db.podcastDao(), http)
 
     val adStore = AdStore(app)
+    val usage = UsageTracker(app)
     val adDetector = AdDetector(http)
     val adScanner = AdScanner(app, adStore, settings, credentials)
 

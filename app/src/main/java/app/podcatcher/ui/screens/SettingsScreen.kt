@@ -1,5 +1,9 @@
 package app.podcatcher.ui.screens
 
+import kotlinx.coroutines.flow.StateFlow
+import app.podcatcher.ads.UsageTotals
+import app.podcatcher.ads.AdProvider
+import androidx.compose.material3.RadioButton
 import kotlinx.coroutines.flow.Flow
 import app.podcatcher.data.db.TranscriptCount
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,12 +55,17 @@ fun SettingsScreen(
     credentials: ApiCredentials,
     settings: AppSettings,
     transcriptCountsFlow: Flow<List<TranscriptCount>>,
+    usageFlow: StateFlow<UsageTotals>,
+    onResetUsage: () -> Unit,
     onAdKeysSaved: () -> Unit,
     onBack: () -> Unit,
 ) {
     val countsFlow = remember(transcriptCountsFlow) { transcriptCountsFlow }
     val transcriptCounts by countsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var showTranscriptShows by rememberSaveable { mutableStateOf(false) }
+    val usage by usageFlow.collectAsStateWithLifecycle()
+    val provider by settings.adProvider.collectAsStateWithLifecycle()
+    var geminiKey by rememberSaveable { mutableStateOf(credentials.geminiKey) }
     val queueEnabled by settings.queueEnabled.collectAsStateWithLifecycle()
     val adSkip by settings.adSkipEnabled.collectAsStateWithLifecycle()
     val adWifiOnly by settings.adWifiOnly.collectAsStateWithLifecycle()
@@ -87,33 +96,54 @@ fun SettingsScreen(
             }
             SwitchRow(
                 "Skip ads",
-                "After an episode downloads, Claude reads its transcript, finds the ads and the player skips them. " +
-                    "If the podcast publishes a transcript in its feed, that's used for free and Claude costs under 1p. " +
-                    "Otherwise the episode is sent to Deepgram to transcribe, about 25–45p per hour, paid to them directly.",
+                "When you download an episode you can choose \"Download & skip ads\". AI then finds the ads in it and the " +
+                    "player skips them. You pay the AI provider directly, only for the episodes you choose.",
                 adSkip, settings::setAdSkipEnabled,
             )
             if (adSkip) {
                 SwitchRow("Only on Wi-Fi", "Uploading an episode uses about 50 MB of data.", adWifiOnly, settings::setAdWifiOnly)
-                TranscriptSummary(transcriptCounts, showTranscriptShows) { showTranscriptShows = !showTranscriptShows }
-                KeyField("Anthropic API key (required)", anthropicKey) { anthropicKey = it; adKeysSaved = false }
-                TextButton(onClick = { uriHandler.openUri("https://platform.claude.com/settings/keys") }) { Text("Get a key at platform.claude.com") }
-                KeyField("Deepgram API key (optional)", deepgramKey) { deepgramKey = it; adKeysSaved = false }
+                UsageCard(usage, onReset = onResetUsage)
+                Text("Checked by", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
+                ProviderOption(
+                    "Gemini Helium", "Listens to the episode and finds the ads in one go. Roughly 14p an hour (estimate).",
+                    provider == AdProvider.GEMINI,
+                ) { settings.setAdProvider(AdProvider.GEMINI) }
+                ProviderOption(
+                    "Deepgram + Claude Haiku", "Deepgram transcribes, Claude finds the ads. Roughly 25–45p an hour, precise timings.",
+                    provider == AdProvider.DEEPGRAM_CLAUDE,
+                ) { settings.setAdProvider(AdProvider.DEEPGRAM_CLAUDE) }
+                Spacer(Modifier.height(8.dp))
+                if (provider == AdProvider.GEMINI) {
+                    KeyField("Gemini API key", geminiKey) { geminiKey = it; adKeysSaved = false }
+                    TextButton(onClick = { uriHandler.openUri("https://aistudio.google.com/apikey") }) { Text("Get a key at aistudio.google.com") }
+                } else {
+                    KeyField("Deepgram API key", deepgramKey) { deepgramKey = it; adKeysSaved = false }
+                    TextButton(onClick = { uriHandler.openUri("https://console.deepgram.com/signup") }) { Text("Get a key at deepgram.com") }
+                }
+                KeyField(
+                    if (provider == AdProvider.GEMINI) "Anthropic API key (optional)" else "Anthropic API key",
+                    anthropicKey,
+                ) { anthropicKey = it; adKeysSaved = false }
                 Text(
-                    "Only used for episodes without a usable transcript in the feed.",
+                    if (provider == AdProvider.GEMINI) "Optional: used for the few shows that publish their own transcript (under 1p an episode)."
+                    else "Claude reads the transcript and finds the ads.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(onClick = { uriHandler.openUri("https://console.deepgram.com/signup") }) { Text("Get a key at deepgram.com") }
+                TextButton(onClick = { uriHandler.openUri("https://platform.claude.com/settings/keys") }) { Text("Get a key at platform.claude.com") }
+                TranscriptSummary(transcriptCounts, showTranscriptShows) { showTranscriptShows = !showTranscriptShows }
+                val changed = geminiKey.trim() != credentials.geminiKey || deepgramKey.trim() != credentials.deepgramKey ||
+                    anthropicKey.trim() != credentials.anthropicKey
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 24.dp)) {
                     Button(
                         onClick = {
                             credentials.saveAdKeys(deepgramKey, anthropicKey)
+                            credentials.saveGeminiKey(geminiKey)
                             adKeysSaved = true
                             onAdKeysSaved()
                         },
-                        enabled = anthropicKey.isNotBlank() &&
-                            (deepgramKey.trim() != credentials.deepgramKey || anthropicKey.trim() != credentials.anthropicKey),
+                        enabled = changed,
                     ) { Text("Save keys") }
-                    if (adKeysSaved) Text("Saved. Downloaded episodes will be checked.", modifier = Modifier.padding(start = 12.dp),
+                    if (adKeysSaved) Text("Saved", modifier = Modifier.padding(start = 12.dp),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
             } else Spacer(Modifier.height(24.dp))
@@ -232,6 +262,51 @@ private fun TranscriptSummary(counts: List<TranscriptCount>, expanded: Boolean, 
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun ProviderOption(title: String, body: String, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onSelect).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onSelect)
+        Column(Modifier.padding(start = 4.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** What ad checks have cost so far, estimated from token counts and list prices. */
+@Composable
+private fun UsageCard(totals: UsageTotals, onReset: () -> Unit) {
+    val u = totals.usage
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 16.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+    ) {
+        Text("Spent on ad checks (estimate)", style = MaterialTheme.typography.titleSmall)
+        if (totals.episodes == 0) {
+            Text("Nothing yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Text(
+                "$%.2f over %d episode%s · about $%.3f each".format(
+                    u.costUsd, totals.episodes, if (totals.episodes == 1) "" else "s", u.costUsd / totals.episodes,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "%,d tokens in · %,d out".format(u.inputTokens, u.outputTokens) +
+                    if (u.audioMinutes > 0) " · %.0f min transcribed".format(u.audioMinutes) else "",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = onReset) { Text("Reset") }
         }
     }
 }

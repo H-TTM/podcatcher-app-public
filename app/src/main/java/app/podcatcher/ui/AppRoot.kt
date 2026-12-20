@@ -1,5 +1,8 @@
 package app.podcatcher.ui
 
+import app.podcatcher.ads.AdProvider
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import android.net.Uri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -78,11 +81,15 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     val ctx = EpisodeContext(playerState, downloads, states, remember(queue) { queue.map { it.id }.toSet() }, queueEnabled, adScans)
 
     val openPodcast: (String) -> Unit = { url -> nav.navigate("podcast/${Uri.encode(url)}") }
+    var askDownload by remember { mutableStateOf<EpisodeEntity?>(null) }
     val actions = remember(player, container) {
         EpisodeActions(
             play = player::play,
             togglePlayPause = player::togglePlayPause,
-            download = container.downloads::download,
+            download = { ep ->
+                // With ad skipping on, ask each time so only chosen episodes are checked (and paid for).
+                if (container.settings.adSkipEnabled.value) askDownload = ep else container.downloads.download(ep)
+            },
             removeDownload = container.downloads::remove,
             addToQueue = { ep -> scope.launch { repo.addToQueue(ep) } },
             removeFromQueue = { id -> scope.launch { repo.removeFromQueue(id) } },
@@ -153,6 +160,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
             composable("downloads") { DownloadsScreen(ctx, actions) }
             composable("settings") { SettingsScreen(
                     container.credentials, container.settings, repo.transcriptCounts(),
+                    container.usage.totals, onResetUsage = container.usage::reset,
                     onAdKeysSaved = {
                         container.adScanner.scanMissing(
                             downloads.values.filter { it.status == DownloadStatus.COMPLETED }.map { it.id }
@@ -182,6 +190,34 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
             playerState, player,
             ads = adScans[playerState.mediaId]?.takeIf { it.status == AdScanStatus.DONE }?.segments.orEmpty(),
             onDismiss = { showNowPlaying = false },
+        )
+    }
+
+    askDownload?.let { ep ->
+        val provider by container.settings.adProvider.collectAsStateWithLifecycle()
+        AlertDialog(
+            onDismissRequest = { askDownload = null },
+            title = { Text("Download episode") },
+            text = {
+                Text(
+                    "Skip ads uses AI to find the ads in this episode after it downloads. " +
+                        when (provider) {
+                            AdProvider.GEMINI -> "With Gemini Helium that's roughly 14p for an hour-long episode."
+                            AdProvider.DEEPGRAM_CLAUDE -> "With Deepgram and Claude that's roughly 25–45p for an hour-long episode."
+                        } +
+                        if (!container.adScanner.isConfigured) "\n\nAdd your API key in Settings first, or the check will wait until you do." else ""
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    container.adScanner.request(ep.id)
+                    container.downloads.download(ep)
+                    askDownload = null
+                }) { Text("Download & skip ads") }
+            },
+            dismissButton = {
+                TextButton(onClick = { container.downloads.download(ep); askDownload = null }) { Text("Just download") }
+            },
         )
     }
 }

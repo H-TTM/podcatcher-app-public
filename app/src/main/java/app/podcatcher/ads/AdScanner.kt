@@ -21,34 +21,56 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.IOException
 
-/** Schedules ad scans for downloaded episodes and keeps their status in [AdStore]. */
+/**
+ * Schedules ad scans. Only episodes you chose "Download & skip ads" for (or asked to check) are
+ * scanned, so nothing is spent on episodes you never listen to.
+ */
 class AdScanner(
     private val context: Context,
     private val store: AdStore,
     private val settings: AppSettings,
     private val credentials: ApiCredentials,
 ) {
-    /** Claude is required; Deepgram is only needed for episodes without a usable feed transcript. */
-    val isConfigured: Boolean get() = credentials.anthropicKey.isNotBlank()
+    private val prefs = context.getSharedPreferences("ad_requests", Context.MODE_PRIVATE)
+
+    val keys: AdDetector.Keys
+        get() = AdDetector.Keys(credentials.geminiKey, credentials.deepgramKey, credentials.anthropicKey)
+
+    /** Whether the chosen provider has the keys it needs. */
+    val isConfigured: Boolean
+        get() = when (settings.adProvider.value) {
+            AdProvider.GEMINI -> credentials.geminiKey.isNotBlank()
+            AdProvider.DEEPGRAM_CLAUDE -> credentials.deepgramKey.isNotBlank() && credentials.anthropicKey.isNotBlank()
+        }
+
+    private fun isRequested(id: String) = prefs.getBoolean(id, false)
+
+    /** "Download & skip ads": remember the choice so the check runs once the download finishes. */
+    fun request(id: String) {
+        prefs.edit().putBoolean(id, true).apply()
+        store.set(id, AdScan(AdScanStatus.WAITING))
+    }
 
     /** Called when a download finishes. */
     fun onDownloaded(id: String) {
-        if (settings.adSkipEnabled.value && isConfigured && store.get(id)?.status != AdScanStatus.DONE) enqueue(id)
+        if (isRequested(id) && store.get(id)?.status != AdScanStatus.DONE) enqueue(id)
     }
 
     fun onRemoved(id: String) {
         WorkManager.getInstance(context).cancelUniqueWork(workName(id))
+        prefs.edit().remove(id).apply()
         store.remove(id)
     }
 
-    /** Scans downloaded episodes that were never scanned, e.g. after the keys are first added. */
+    /** Picks up requested episodes whose check never ran, e.g. after the keys are first added. */
     fun scanMissing(downloadedIds: Collection<String>) {
-        if (!settings.adSkipEnabled.value || !isConfigured) return
-        downloadedIds.filter { store.get(it) == null }.forEach(::enqueue)
+        downloadedIds.filter { isRequested(it) && store.get(it)?.status.let { s -> s == null || s == AdScanStatus.WAITING } }
+            .forEach(::enqueue)
     }
 
-    /** Scan (or re-scan) one episode now. */
+    /** Check (or re-check) one downloaded episode now. */
     fun enqueue(id: String) {
+        prefs.edit().putBoolean(id, true).apply()
         store.set(id, AdScan(AdScanStatus.WAITING))
         val request = OneTimeWorkRequestBuilder<AdScanWorker>()
             .setInputData(workDataOf(AdScanWorker.KEY_ID to id))
@@ -58,7 +80,7 @@ class AdScanner(
                     .build()
             )
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(workName(id), ExistingWorkPolicy.REPLACE, request)
+        WorkManager.getInstance(context).enqueueUniqueWork(workName(id), ExistingWorkPolicy.KEEP, request)
     }
 
     private fun workName(id: String) = "ad-scan:$id"
@@ -82,16 +104,18 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             Json { ignoreUnknownKeys = true }.decodeFromString(EpisodeEntity.serializer(), String(download.request.data))
         }.getOrNull() ?: return Result.failure()
 
-        val creds = app.credentials
-        if (creds.anthropicKey.isBlank()) {
-            store.set(id, AdScan(AdScanStatus.FAILED, error = "Add your Anthropic key in Settings"))
+        val scanner = app.adScanner
+        val hasFeedPath = episode.transcriptUrl != null && app.credentials.anthropicKey.isNotBlank()
+        if (!scanner.isConfigured && !hasFeedPath) {
+            store.set(id, AdScan(AdScanStatus.FAILED, error = "Add your API key in Settings"))
             return Result.failure()
         }
 
         store.set(id, AdScan(AdScanStatus.ANALYSING))
         return try {
-            val result = app.adDetector.detect(episode, media.downloadCache, creds.deepgramKey, creds.anthropicKey)
-            store.set(id, AdScan(AdScanStatus.DONE, result.segments, source = result.source))
+            val result = app.adDetector.detect(episode, media.downloadCache, app.settings.adProvider.value, scanner.keys)
+            store.set(id, AdScan(AdScanStatus.DONE, result.segments, source = result.source, usage = result.usage))
+            app.usage.add(result.usage)
             Result.success()
         } catch (e: AdDetectionException) {
             store.set(id, AdScan(AdScanStatus.FAILED, error = e.message))

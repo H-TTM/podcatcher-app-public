@@ -44,8 +44,7 @@ private typealias Line = TranscriptLine
 class AdDetectionException(message: String) : Exception(message)
 
 /**
- * Finds ads in a downloaded episode: the audio is transcribed by Deepgram (with timestamps), then
- * Claude reads the transcript and returns the ad segments.
+ * Finds ads in a downloaded episode and returns their start and end times.
  */
 @OptIn(UnstableApi::class)
 class AdDetector(private val http: OkHttpClient) {
@@ -56,31 +55,49 @@ class AdDetector(private val http: OkHttpClient) {
         .callTimeout(20, TimeUnit.MINUTES)
         .build()
 
-    data class Result(val segments: List<AdSegment>, val source: AdSource)
+    data class Result(val segments: List<AdSegment>, val source: AdSource, val usage: Usage)
+
+    data class Keys(val gemini: String, val deepgram: String, val anthropic: String)
+
+    private val gemini = GeminiAds(longHttp)
 
     /**
      * Uses the podcast's own transcript when the feed has one whose timings fit the downloaded file
-     * (free); otherwise transcribes the file with Deepgram.
+     * (free, then Claude reads it). Otherwise the chosen provider handles the audio: Gemini listens to
+     * it directly, or Deepgram transcribes it for Claude.
      */
-    suspend fun detect(episode: EpisodeEntity, cache: Cache, deepgramKey: String, anthropicKey: String): Result =
+    suspend fun detect(episode: EpisodeEntity, cache: Cache, provider: AdProvider, keys: Keys): Result =
         withContext(Dispatchers.IO) {
-            var source = AdSource.FEED_TRANSCRIPT
-            val lines = feedTranscript(episode, cache) ?: run {
-                if (deepgramKey.isBlank()) {
-                    throw AdDetectionException(
-                        if (episode.transcriptUrl == null) "No transcript in the feed. Add a Deepgram key to check this one"
-                        else "Feed transcript doesn't match this download. Add a Deepgram key to check this one"
-                    )
+            val audioSec = audioDurationSec(cache, episode.audioUrl)
+            if (keys.anthropic.isNotBlank()) {
+                feedTranscript(episode, audioSec)?.let { lines ->
+                    val (segments, usage) = findAds(episode, lines, keys.anthropic)
+                    return@withContext Result(segments, AdSource.FEED_TRANSCRIPT, usage)
                 }
-                source = AdSource.DEEPGRAM
-                transcribe(episode, cache, deepgramKey)
             }
-            if (lines.isEmpty()) return@withContext Result(emptyList(), source)
-            Result(findAds(episode, lines, anthropicKey), source)
+            when (provider) {
+                AdProvider.GEMINI -> {
+                    if (keys.gemini.isBlank()) throw AdDetectionException("Add your Gemini key in Settings")
+                    val answer = gemini.findAds(episode, cache, keys.gemini, SYSTEM_PROMPT)
+                    val end = audioSec ?: (episode.durationSec.takeIf { it > 0 }?.toDouble() ?: Double.MAX_VALUE / 2)
+                    Result(parseSegments(answer.text, end), AdSource.GEMINI, answer.usage)
+                }
+                AdProvider.DEEPGRAM_CLAUDE -> {
+                    if (keys.deepgram.isBlank() || keys.anthropic.isBlank()) {
+                        throw AdDetectionException("Add your Deepgram and Anthropic keys in Settings")
+                    }
+                    val lines = transcribe(episode, cache, keys.deepgram)
+                    val minutes = (audioSec ?: lines.lastOrNull()?.endSec ?: 0.0) / 60
+                    val transcription = Usage(audioMinutes = minutes, costUsd = minutes * Prices.DEEPGRAM_PER_MINUTE)
+                    if (lines.isEmpty()) return@withContext Result(emptyList(), AdSource.DEEPGRAM, transcription)
+                    val (segments, usage) = findAds(episode, lines, keys.anthropic)
+                    Result(segments, AdSource.DEEPGRAM, transcription + usage)
+                }
+            }
         }
 
     /** The feed's timed transcript, or null if there isn't one or its timings don't fit this download. */
-    private fun feedTranscript(episode: EpisodeEntity, cache: Cache): List<Line>? {
+    private fun feedTranscript(episode: EpisodeEntity, audioSec: Double?): List<Line>? {
         val url = episode.transcriptUrl ?: return null
         val lines = runCatching {
             http.newCall(Request.Builder().url(url).header("User-Agent", USER_AGENT).build()).execute().use { r ->
@@ -91,7 +108,7 @@ class AdDetector(private val http: OkHttpClient) {
         if (lines.isNullOrEmpty()) return null
         // Ads inserted at download time aren't in the publisher's transcript and shift every timing after
         // them. If the file is much longer than the transcript, the timings can't be trusted.
-        val audioSec = audioDurationSec(cache, episode.audioUrl) ?: return null
+        if (audioSec == null) return null
         val gap = audioSec - lines.last().endSec
         return if (gap in -15.0..MAX_TRANSCRIPT_GAP_SEC) lines else null
     }
@@ -133,26 +150,7 @@ class AdDetector(private val http: OkHttpClient) {
     /** Uploads the downloaded file itself (not the feed URL), so the ads analysed are the ones you'll hear. */
     private fun transcribe(episode: EpisodeEntity, cache: Cache, key: String): List<Line> {
         // -1 when the podcast host never said how big the file is; OkHttp then streams it chunked.
-        val length = ContentMetadata.getContentLength(cache.getContentMetadata(episode.audioUrl)).coerceAtLeast(-1L)
-
-        val body = object : RequestBody() {
-            override fun contentType() = "audio/mpeg".toMediaType()
-            override fun contentLength() = length
-            override fun writeTo(sink: BufferedSink) {
-                val source = CacheDataSource(cache, null) // cache only: never re-downloads
-                try {
-                    source.open(DataSpec(episode.audioUrl.toUri()))
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val read = source.read(buffer, 0, buffer.size)
-                        if (read < 0) break
-                        sink.write(buffer, 0, read)
-                    }
-                } finally {
-                    source.close()
-                }
-            }
-        }
+        val body = CachedAudio.requestBody(cache, episode.audioUrl, CachedAudio.length(cache, episode.audioUrl))
         val request = Request.Builder()
             .url("https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&utterances=true&detect_language=true")
             .header("Authorization", "Token $key")
@@ -174,7 +172,7 @@ class AdDetector(private val http: OkHttpClient) {
         }
     }
 
-    private fun findAds(episode: EpisodeEntity, lines: List<Line>, key: String): List<AdSegment> {
+    private fun findAds(episode: EpisodeEntity, lines: List<Line>, key: String): Pair<List<AdSegment>, Usage> {
         val transcript = lines.joinToString("\n") { "[%.1f] %s".format(it.startSec, it.text) }
         val notes = episode.description.orEmpty().stripHtml().take(4000)
 
@@ -207,7 +205,13 @@ class AdDetector(private val http: OkHttpClient) {
             val message = client.messages().create(params)
             if (message.stopReason().orElse(null) == StopReason.REFUSAL) throw AdDetectionException("Claude declined this episode")
             val text = message.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
-            return parseSegments(text, lines.last().endSec)
+            val input = message.usage().inputTokens()
+            val output = message.usage().outputTokens()
+            val usage = Usage(
+                inputTokens = input, outputTokens = output,
+                costUsd = input * Prices.HAIKU_INPUT_PER_M / 1e6 + output * Prices.HAIKU_OUTPUT_PER_M / 1e6,
+            )
+            return parseSegments(text, lines.last().endSec) to usage
         } finally {
             client.close()
         }

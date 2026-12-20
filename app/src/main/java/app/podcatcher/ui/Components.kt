@@ -104,7 +104,8 @@ fun adStatusText(scan: AdScan?): String? = when (scan?.status) {
     AdScanStatus.DONE -> (if (scan.segments.isEmpty()) "No ads found" else {
         val n = scan.segments.size
         "$n ad${if (n == 1) "" else "s"} skipped · " + formatAdLength(scan.totalMs)
-    }) + if (scan.source == AdSource.FEED_TRANSCRIPT) " · from show's transcript" else ""
+    }) + (if (scan.source == AdSource.FEED_TRANSCRIPT) " · from show's transcript" else "") +
+        (scan.usage?.takeIf { it.costUsd > 0 }?.let { " · ~$%.3f".format(it.costUsd) } ?: "")
 }
 
 /** Small "Transcript" tag for episodes whose feed publishes a timed transcript. */

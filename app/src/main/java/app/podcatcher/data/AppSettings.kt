@@ -1,5 +1,6 @@
 package app.podcatcher.data
 
+import app.podcatcher.ads.AdProvider
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,8 +37,20 @@ class AppSettings(context: Context) {
         _adWifiOnly.value = enabled
     }
 
+    private val _adProvider = MutableStateFlow(
+        runCatching { AdProvider.valueOf(prefs.getString(KEY_AD_PROVIDER, null)!!) }.getOrDefault(AdProvider.GEMINI)
+    )
+    /** Which service checks episodes that have no usable transcript in their feed. */
+    val adProvider: StateFlow<AdProvider> = _adProvider.asStateFlow()
+
+    fun setAdProvider(provider: AdProvider) {
+        prefs.edit().putString(KEY_AD_PROVIDER, provider.name).apply()
+        _adProvider.value = provider
+    }
+
     private companion object {
         const val KEY_QUEUE = "queue_enabled"
+        const val KEY_AD_PROVIDER = "ad_provider"
         const val KEY_AD_SKIP = "ad_skip_enabled"
         const val KEY_AD_WIFI = "ad_wifi_only"
     }
