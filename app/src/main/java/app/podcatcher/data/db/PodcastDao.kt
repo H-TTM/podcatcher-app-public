@@ -51,14 +51,6 @@ interface PodcastDao {
     )
     fun latestEpisodes(limit: Int): Flow<List<EpisodeEntity>>
 
-    @Query(
-        "SELECT s.title AS podcastTitle, COUNT(e.id) AS total, " +
-            "SUM(CASE WHEN e.transcriptUrl IS NOT NULL THEN 1 ELSE 0 END) AS withTranscript " +
-            "FROM subscriptions s INNER JOIN episodes e ON e.feedUrl = s.feedUrl " +
-            "GROUP BY s.feedUrl ORDER BY withTranscript DESC, s.title COLLATE NOCASE"
-    )
-    fun transcriptCounts(): Flow<List<TranscriptCount>>
-
     @Query("SELECT * FROM episodes WHERE id = :id")
     suspend fun episode(id: String): EpisodeEntity?
 
@@ -117,8 +109,6 @@ data class SubscriptionWithLatest(
 abstract class AppDatabase : RoomDatabase() {
     abstract fun podcastDao(): PodcastDao
 }
-
-data class TranscriptCount(val podcastTitle: String, val total: Int, val withTranscript: Int)
 
 /** Adds the feed's transcript link to stored episodes (filled in on the next refresh). */
 val MIGRATION_2_3 = object : Migration(2, 3) {

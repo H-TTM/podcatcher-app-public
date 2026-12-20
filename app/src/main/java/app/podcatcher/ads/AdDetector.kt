@@ -57,30 +57,41 @@ class AdDetector(private val http: OkHttpClient) {
 
     data class Result(val segments: List<AdSegment>, val source: AdSource, val usage: Usage)
 
-    data class Keys(val gemini: String, val deepgram: String, val anthropic: String)
+    data class Keys(val groq: String, val deepseek: String, val deepgram: String, val anthropic: String)
 
-    private val gemini = GeminiAds(longHttp)
+    private val groq = GroqTranscriber(longHttp)
+    private val deepseek = DeepSeekReader(longHttp)
 
     /**
      * Uses the podcast's own transcript when the feed has one whose timings fit the downloaded file
-     * (free, then Claude reads it). Otherwise the chosen provider handles the audio: Gemini listens to
-     * it directly, or Deepgram transcribes it for Claude.
+     * (free). Otherwise the chosen provider transcribes the file: Groq (open Whisper model) then
+     * DeepSeek reads it, or Deepgram then Claude reads it.
      */
     suspend fun detect(episode: EpisodeEntity, cache: Cache, provider: AdProvider, keys: Keys): Result =
         withContext(Dispatchers.IO) {
             val audioSec = audioDurationSec(cache, episode.audioUrl)
-            if (keys.anthropic.isNotBlank()) {
+            val reader = when {
+                provider == AdProvider.GROQ_DEEPSEEK && keys.deepseek.isNotBlank() -> Reader.DEEPSEEK
+                keys.anthropic.isNotBlank() -> Reader.CLAUDE
+                keys.deepseek.isNotBlank() -> Reader.DEEPSEEK
+                else -> null
+            }
+            if (reader != null) {
                 feedTranscript(episode, audioSec)?.let { lines ->
-                    val (segments, usage) = findAds(episode, lines, keys.anthropic)
+                    val (segments, usage) = findAds(episode, lines, reader, keys)
                     return@withContext Result(segments, AdSource.FEED_TRANSCRIPT, usage)
                 }
             }
             when (provider) {
-                AdProvider.GEMINI -> {
-                    if (keys.gemini.isBlank()) throw AdDetectionException("Add your Gemini key in Settings")
-                    val answer = gemini.findAds(episode, cache, keys.gemini, SYSTEM_PROMPT)
-                    val end = audioSec ?: (episode.durationSec.takeIf { it > 0 }?.toDouble() ?: Double.MAX_VALUE / 2)
-                    Result(parseSegments(answer.text, end), AdSource.GEMINI, answer.usage)
+                AdProvider.GROQ_DEEPSEEK -> {
+                    if (keys.groq.isBlank() || keys.deepseek.isBlank()) {
+                        throw AdDetectionException("Add your Groq and DeepSeek keys in Settings")
+                    }
+                    val (lines, minutes) = groq.transcribe(episode, cache, keys.groq, audioSec)
+                    val transcription = Usage(audioMinutes = minutes, costUsd = minutes * Prices.GROQ_PER_MINUTE)
+                    if (lines.isEmpty()) return@withContext Result(emptyList(), AdSource.GROQ, transcription)
+                    val (segments, usage) = findAds(episode, lines, Reader.DEEPSEEK, keys)
+                    Result(segments, AdSource.GROQ, transcription + usage)
                 }
                 AdProvider.DEEPGRAM_CLAUDE -> {
                     if (keys.deepgram.isBlank() || keys.anthropic.isBlank()) {
@@ -90,11 +101,34 @@ class AdDetector(private val http: OkHttpClient) {
                     val minutes = (audioSec ?: lines.lastOrNull()?.endSec ?: 0.0) / 60
                     val transcription = Usage(audioMinutes = minutes, costUsd = minutes * Prices.DEEPGRAM_PER_MINUTE)
                     if (lines.isEmpty()) return@withContext Result(emptyList(), AdSource.DEEPGRAM, transcription)
-                    val (segments, usage) = findAds(episode, lines, keys.anthropic)
+                    val (segments, usage) = findAds(episode, lines, Reader.CLAUDE, keys)
                     Result(segments, AdSource.DEEPGRAM, transcription + usage)
                 }
             }
         }
+
+    private enum class Reader { CLAUDE, DEEPSEEK }
+
+    private fun findAds(episode: EpisodeEntity, lines: List<Line>, reader: Reader, keys: Keys): Pair<List<AdSegment>, Usage> =
+        when (reader) {
+            Reader.CLAUDE -> findAdsWithClaude(episode, lines, keys.anthropic)
+            Reader.DEEPSEEK -> {
+                val (text, usage) = deepseek.findAds(SYSTEM_PROMPT, userPrompt(episode, lines), keys.deepseek)
+                parseSegments(text, lines.last().endSec) to usage
+            }
+        }
+
+    private fun userPrompt(episode: EpisodeEntity, lines: List<Line>): String {
+        val notes = episode.description.orEmpty().stripHtml().take(4000)
+        return buildString {
+            append("Podcast: ").append(episode.podcastTitle).append('\n')
+            append("Episode: ").append(episode.title).append('\n')
+            if (notes.isNotBlank()) append("Show notes (often name the sponsors):\n").append(notes).append('\n')
+            append("\nTranscript, each line starting with its time in seconds:\n<transcript>\n")
+            lines.forEach { append("[%.1f] %s\n".format(it.startSec, it.text)) }
+            append("</transcript>")
+        }
+    }
 
     /** The feed's timed transcript, or null if there isn't one or its timings don't fit this download. */
     private fun feedTranscript(episode: EpisodeEntity, audioSec: Double?): List<Line>? {
@@ -172,9 +206,7 @@ class AdDetector(private val http: OkHttpClient) {
         }
     }
 
-    private fun findAds(episode: EpisodeEntity, lines: List<Line>, key: String): Pair<List<AdSegment>, Usage> {
-        val transcript = lines.joinToString("\n") { "[%.1f] %s".format(it.startSec, it.text) }
-        val notes = episode.description.orEmpty().stripHtml().take(4000)
+    private fun findAdsWithClaude(episode: EpisodeEntity, lines: List<Line>, key: String): Pair<List<AdSegment>, Usage> {
 
         val client = AnthropicOkHttpClient.builder()
             .apiKey(key)
@@ -191,16 +223,7 @@ class AdDetector(private val http: OkHttpClient) {
                         .format(JsonOutputFormat.builder().schema(schema()).build())
                         .build()
                 )
-                .addUserMessage(
-                    buildString {
-                        append("Podcast: ").append(episode.podcastTitle).append('\n')
-                        append("Episode: ").append(episode.title).append('\n')
-                        if (notes.isNotBlank()) append("Show notes (often name the sponsors):\n").append(notes).append('\n')
-                        append("\nTranscript, each line starting with its time in seconds:\n<transcript>\n")
-                        append(transcript)
-                        append("\n</transcript>")
-                    }
-                )
+                .addUserMessage(userPrompt(episode, lines))
                 .build()
             val message = client.messages().create(params)
             if (message.stopReason().orElse(null) == StopReason.REFUSAL) throw AdDetectionException("Claude declined this episode")

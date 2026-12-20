@@ -16,9 +16,11 @@ class ApiCredentials(context: Context) {
     /** Keys for ad skipping: Deepgram transcribes, Claude finds the ads. */
     val deepgramKey: String get() = prefs.getString(DEEPGRAM, null).orEmpty()
     val anthropicKey: String get() = prefs.getString(ANTHROPIC, null).orEmpty()
-    val geminiKey: String get() = prefs.getString(GEMINI, null).orEmpty()
+    val groqKey: String get() = prefs.getString(GROQ, null).orEmpty()
+    val deepseekKey: String get() = prefs.getString(DEEPSEEK, null).orEmpty()
 
-    fun saveGeminiKey(key: String) = prefs.edit().putString(GEMINI, key.trim()).apply()
+    fun saveGroqDeepSeekKeys(groq: String, deepseek: String) =
+        prefs.edit().putString(GROQ, groq.trim()).putString(DEEPSEEK, deepseek.trim()).apply()
 
     fun saveAdKeys(deepgram: String, anthropic: String) =
         prefs.edit().putString(DEEPGRAM, deepgram.trim()).putString(ANTHROPIC, anthropic.trim()).apply()
@@ -28,6 +30,7 @@ class ApiCredentials(context: Context) {
         const val SECRET = "secret"
         const val DEEPGRAM = "deepgram_key"
         const val ANTHROPIC = "anthropic_key"
-        const val GEMINI = "gemini_key"
+        const val GROQ = "groq_key"
+        const val DEEPSEEK = "deepseek_key"
     }
 }

@@ -159,7 +159,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
             }
             composable("downloads") { DownloadsScreen(ctx, actions) }
             composable("settings") { SettingsScreen(
-                    container.credentials, container.settings, repo.transcriptCounts(),
+                    container.credentials, container.settings,
                     container.usage.totals, onResetUsage = container.usage::reset,
                     onAdKeysSaved = {
                         container.adScanner.scanMissing(
@@ -202,7 +202,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                 Text(
                     "Skip ads uses AI to find the ads in this episode after it downloads. " +
                         when (provider) {
-                            AdProvider.GEMINI -> "With Gemini Helium that's roughly 14p for an hour-long episode."
+                            AdProvider.GROQ_DEEPSEEK -> "With Groq and DeepSeek that's roughly 3–4p for an hour-long episode."
                             AdProvider.DEEPGRAM_CLAUDE -> "With Deepgram and Claude that's roughly 25–45p for an hour-long episode."
                         } +
                         if (!container.adScanner.isConfigured) "\n\nAdd your API key in Settings first, or the check will wait until you do." else ""

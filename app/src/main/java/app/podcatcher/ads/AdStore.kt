@@ -16,10 +16,10 @@ data class AdSegment(val startMs: Long, val endMs: Long, val label: String = "")
 enum class AdScanStatus { WAITING, ANALYSING, DONE, FAILED }
 
 /** Where the transcript came from: the podcast's own feed (free) or Deepgram. */
-enum class AdSource { FEED_TRANSCRIPT, DEEPGRAM, GEMINI }
+enum class AdSource { FEED_TRANSCRIPT, DEEPGRAM, GROQ, GEMINI /* no longer offered; kept so old results still load */ }
 
 /** Which service handles episodes without a usable feed transcript. */
-enum class AdProvider { GEMINI, DEEPGRAM_CLAUDE }
+enum class AdProvider { GROQ_DEEPSEEK, DEEPGRAM_CLAUDE }
 
 @Serializable
 data class AdScan(

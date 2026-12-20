@@ -38,7 +38,7 @@ class AppSettings(context: Context) {
     }
 
     private val _adProvider = MutableStateFlow(
-        runCatching { AdProvider.valueOf(prefs.getString(KEY_AD_PROVIDER, null)!!) }.getOrDefault(AdProvider.GEMINI)
+        runCatching { AdProvider.valueOf(prefs.getString(KEY_AD_PROVIDER, null)!!) }.getOrDefault(AdProvider.GROQ_DEEPSEEK)
     )
     /** Which service checks episodes that have no usable transcript in their feed. */
     val adProvider: StateFlow<AdProvider> = _adProvider.asStateFlow()

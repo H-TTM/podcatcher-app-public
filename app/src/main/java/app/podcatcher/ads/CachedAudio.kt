@@ -32,13 +32,17 @@ object CachedAudio {
         }
     }
 
-    fun requestBody(cache: Cache, url: String, length: Long, mime: String = mimeType(url)) = object : RequestBody() {
+    /** The file (or the [length] bytes from [position]) as an upload body. */
+    fun requestBody(cache: Cache, url: String, length: Long, mime: String = mimeType(url), position: Long = 0) = object : RequestBody() {
         override fun contentType() = mime.toMediaType()
         override fun contentLength() = length
         override fun writeTo(sink: BufferedSink) {
             val source = CacheDataSource(cache, null)
             try {
-                source.open(DataSpec(url.toUri()))
+                source.open(
+                    DataSpec.Builder().setUri(url.toUri()).setPosition(position)
+                        .setLength(if (position > 0 && length > 0) length else C.LENGTH_UNSET.toLong()).build()
+                )
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
                     val read = source.read(buffer, 0, buffer.size)

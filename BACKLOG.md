@@ -1,0 +1,22 @@
+# Backlog
+
+Ideas discussed but not built yet.
+
+## Ad skipping
+
+- **Gemini Helium as a provider.** It listens to the audio directly and finds the ads in one request
+  (about 14p per hour-long episode at $1.50 / $7.50 per million tokens). It was built in v2.0.14 and
+  removed in favour of Groq + DeepSeek. Worth revisiting if its timestamps prove accurate.
+- **Per-show profiles.** Learn each show's sponsors, how the hosts lead into breaks and where breaks
+  usually fall, plus Undo corrections. Pass this to the model that reads the transcript, for better
+  accuracy. Use the same model (DeepSeek) for this layer.
+- **Ad fingerprint library.** Save an audio fingerprint of every ad found. Recognise repeats on the
+  phone for free (inserted ads are reused across episodes and shows) and only send unmatched parts
+  to the AI.
+- **Transcribe only likely ad windows.** Use the show profile and on-phone signals (loudness jumps,
+  music, silence) to send a few minutes instead of the whole hour. That's roughly 2–5p down to near
+  zero per episode, and could make on-phone Whisper viable for short clips.
+- **Stronger reader model.** Try Kimi K3.1 Pro (about $2 / $10 per million tokens) if DeepSeek misses
+  ads.
+- **Auto-download and pre-check new episodes.** Decided against for now, because it would spend money
+  on episodes that never get listened to. Revisit if it becomes per-show opt-in.

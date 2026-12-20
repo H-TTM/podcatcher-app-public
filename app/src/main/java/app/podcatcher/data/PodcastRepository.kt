@@ -2,7 +2,6 @@ package app.podcatcher.data
 
 import app.podcatcher.USER_AGENT
 import app.podcatcher.data.db.EpisodeEntity
-import app.podcatcher.data.db.TranscriptCount
 import app.podcatcher.data.db.EpisodeJson
 import app.podcatcher.data.db.EpisodeStateEntity
 import app.podcatcher.data.db.QueueEntity
@@ -63,8 +62,6 @@ class PodcastRepository(
             async { gate.withPermit { runCatching { refreshPodcast(sub.feedUrl) } } }
         }.awaitAll()
     }
-
-    fun transcriptCounts(): Flow<List<TranscriptCount>> = dao.transcriptCounts()
 
     suspend fun findEpisode(id: String): EpisodeEntity? =
         dao.episode(id)

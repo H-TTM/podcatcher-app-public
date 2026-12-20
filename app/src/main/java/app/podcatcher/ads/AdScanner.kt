@@ -34,12 +34,12 @@ class AdScanner(
     private val prefs = context.getSharedPreferences("ad_requests", Context.MODE_PRIVATE)
 
     val keys: AdDetector.Keys
-        get() = AdDetector.Keys(credentials.geminiKey, credentials.deepgramKey, credentials.anthropicKey)
+        get() = AdDetector.Keys(credentials.groqKey, credentials.deepseekKey, credentials.deepgramKey, credentials.anthropicKey)
 
     /** Whether the chosen provider has the keys it needs. */
     val isConfigured: Boolean
         get() = when (settings.adProvider.value) {
-            AdProvider.GEMINI -> credentials.geminiKey.isNotBlank()
+            AdProvider.GROQ_DEEPSEEK -> credentials.groqKey.isNotBlank() && credentials.deepseekKey.isNotBlank()
             AdProvider.DEEPGRAM_CLAUDE -> credentials.deepgramKey.isNotBlank() && credentials.anthropicKey.isNotBlank()
         }
 
@@ -105,7 +105,8 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }.getOrNull() ?: return Result.failure()
 
         val scanner = app.adScanner
-        val hasFeedPath = episode.transcriptUrl != null && app.credentials.anthropicKey.isNotBlank()
+        val hasFeedPath = episode.transcriptUrl != null &&
+            (app.credentials.anthropicKey.isNotBlank() || app.credentials.deepseekKey.isNotBlank())
         if (!scanner.isConfigured && !hasFeedPath) {
             store.set(id, AdScan(AdScanStatus.FAILED, error = "Add your API key in Settings"))
             return Result.failure()

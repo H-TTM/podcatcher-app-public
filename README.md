@@ -22,10 +22,11 @@ an APK can be extracted from it; this keeps them out of source control, not out 
 
 ## Ad skipping
 
-Optional. When an episode finishes downloading, the app uploads that exact file to Deepgram for a
-timestamped transcript, then asks Claude (`claude-haiku-5-5`) which parts are ads. The player skips
-those parts and offers Undo. Enter a Deepgram key and an Anthropic API key in Settings; they are stored
-only on the device, never in this repository.
+Optional, per episode: downloading asks "Download & skip ads" or "Just download". For chosen episodes
+the app transcribes the downloaded file with Groq (open Whisper model) and DeepSeek returns the ad
+segments; Deepgram + Claude Haiku is the alternative. Feeds that publish a timed transcript skip the
+transcription step. The player skips the ads and offers Undo. API keys are entered in Settings and
+stored only on the device, never in this repository. Ideas for later are in [BACKLOG.md](BACKLOG.md).
 
 ## Build & install
 

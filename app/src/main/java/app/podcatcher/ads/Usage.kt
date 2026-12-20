@@ -11,8 +11,9 @@ import kotlinx.serialization.Serializable
  * billing pages for the real figures; these don't change what you're charged.
  */
 object Prices {
-    const val GEMINI_INPUT_PER_M = 1.50    // gemini-helium, audio and text input
-    const val GEMINI_OUTPUT_PER_M = 7.50   // includes thinking tokens
+    const val GROQ_PER_MINUTE = 0.04 / 60  // whisper-large-v3-turbo, about $0.04 an hour of audio
+    const val DEEPSEEK_INPUT_PER_M = 0.30  // deepseek-flash, peak-hour rate (off-peak is half)
+    const val DEEPSEEK_OUTPUT_PER_M = 1.20
     const val HAIKU_INPUT_PER_M = 0.10     // claude-haiku-5-5 (prompts up to 100K tokens)
     const val HAIKU_OUTPUT_PER_M = 0.50
     const val DEEPGRAM_PER_MINUTE = 0.0043 // rough estimate; check deepgram.com/pricing

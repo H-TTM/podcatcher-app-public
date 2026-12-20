@@ -4,8 +4,6 @@ import kotlinx.coroutines.flow.StateFlow
 import app.podcatcher.ads.UsageTotals
 import app.podcatcher.ads.AdProvider
 import androidx.compose.material3.RadioButton
-import kotlinx.coroutines.flow.Flow
-import app.podcatcher.data.db.TranscriptCount
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,18 +52,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun SettingsScreen(
     credentials: ApiCredentials,
     settings: AppSettings,
-    transcriptCountsFlow: Flow<List<TranscriptCount>>,
     usageFlow: StateFlow<UsageTotals>,
     onResetUsage: () -> Unit,
     onAdKeysSaved: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val countsFlow = remember(transcriptCountsFlow) { transcriptCountsFlow }
-    val transcriptCounts by countsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    var showTranscriptShows by rememberSaveable { mutableStateOf(false) }
     val usage by usageFlow.collectAsStateWithLifecycle()
     val provider by settings.adProvider.collectAsStateWithLifecycle()
-    var geminiKey by rememberSaveable { mutableStateOf(credentials.geminiKey) }
+    var groqKey by rememberSaveable { mutableStateOf(credentials.groqKey) }
+    var deepseekKey by rememberSaveable { mutableStateOf(credentials.deepseekKey) }
     val queueEnabled by settings.queueEnabled.collectAsStateWithLifecycle()
     val adSkip by settings.adSkipEnabled.collectAsStateWithLifecycle()
     val adWifiOnly by settings.adWifiOnly.collectAsStateWithLifecycle()
@@ -105,39 +100,37 @@ fun SettingsScreen(
                 UsageCard(usage, onReset = onResetUsage)
                 Text("Checked by", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
                 ProviderOption(
-                    "Gemini Helium", "Listens to the episode and finds the ads in one go. Roughly 14p an hour (estimate).",
-                    provider == AdProvider.GEMINI,
-                ) { settings.setAdProvider(AdProvider.GEMINI) }
+                    "Groq + DeepSeek", "Groq transcribes with the open Whisper model, DeepSeek finds the ads. Roughly 3–4p an hour.",
+                    provider == AdProvider.GROQ_DEEPSEEK,
+                ) { settings.setAdProvider(AdProvider.GROQ_DEEPSEEK) }
                 ProviderOption(
-                    "Deepgram + Claude Haiku", "Deepgram transcribes, Claude finds the ads. Roughly 25–45p an hour, precise timings.",
+                    "Deepgram + Claude Haiku", "Deepgram transcribes, Claude finds the ads. Roughly 25–45p an hour.",
                     provider == AdProvider.DEEPGRAM_CLAUDE,
                 ) { settings.setAdProvider(AdProvider.DEEPGRAM_CLAUDE) }
                 Spacer(Modifier.height(8.dp))
-                if (provider == AdProvider.GEMINI) {
-                    KeyField("Gemini API key", geminiKey) { geminiKey = it; adKeysSaved = false }
-                    TextButton(onClick = { uriHandler.openUri("https://aistudio.google.com/apikey") }) { Text("Get a key at aistudio.google.com") }
+                if (provider == AdProvider.GROQ_DEEPSEEK) {
+                    KeyField("Groq API key", groqKey) { groqKey = it; adKeysSaved = false }
+                    TextButton(onClick = { uriHandler.openUri("https://console.groq.com/keys") }) { Text("Get a key at console.groq.com") }
+                    KeyField("DeepSeek API key", deepseekKey) { deepseekKey = it; adKeysSaved = false }
+                    Text(
+                        "DeepSeek is prepaid: you top up a balance, so you can't spend more than you've added.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = { uriHandler.openUri("https://platform.deepseek.com/api_keys") }) { Text("Get a key at platform.deepseek.com") }
                 } else {
                     KeyField("Deepgram API key", deepgramKey) { deepgramKey = it; adKeysSaved = false }
                     TextButton(onClick = { uriHandler.openUri("https://console.deepgram.com/signup") }) { Text("Get a key at deepgram.com") }
+                    KeyField("Anthropic API key", anthropicKey) { anthropicKey = it; adKeysSaved = false }
+                    TextButton(onClick = { uriHandler.openUri("https://platform.claude.com/settings/keys") }) { Text("Get a key at platform.claude.com") }
                 }
-                KeyField(
-                    if (provider == AdProvider.GEMINI) "Anthropic API key (optional)" else "Anthropic API key",
-                    anthropicKey,
-                ) { anthropicKey = it; adKeysSaved = false }
-                Text(
-                    if (provider == AdProvider.GEMINI) "Optional: used for the few shows that publish their own transcript (under 1p an episode)."
-                    else "Claude reads the transcript and finds the ads.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TextButton(onClick = { uriHandler.openUri("https://platform.claude.com/settings/keys") }) { Text("Get a key at platform.claude.com") }
-                TranscriptSummary(transcriptCounts, showTranscriptShows) { showTranscriptShows = !showTranscriptShows }
-                val changed = geminiKey.trim() != credentials.geminiKey || deepgramKey.trim() != credentials.deepgramKey ||
+                val changed = groqKey.trim() != credentials.groqKey || deepseekKey.trim() != credentials.deepseekKey ||
+                    deepgramKey.trim() != credentials.deepgramKey ||
                     anthropicKey.trim() != credentials.anthropicKey
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 24.dp)) {
                     Button(
                         onClick = {
                             credentials.saveAdKeys(deepgramKey, anthropicKey)
-                            credentials.saveGeminiKey(geminiKey)
+                            credentials.saveGroqDeepSeekKeys(groqKey, deepseekKey)
                             adKeysSaved = true
                             onAdKeysSaved()
                         },
@@ -219,51 +212,6 @@ private fun KeyField(label: String, value: String, onChange: (String) -> Unit) {
         },
         modifier = Modifier.fillMaxWidth(),
     )
-}
-
-/** How many episodes of your shows come with a transcript in the feed, with a per-show breakdown. */
-@Composable
-private fun TranscriptSummary(counts: List<TranscriptCount>, expanded: Boolean, onToggle: () -> Unit) {
-    val total = counts.sumOf { it.total }
-    val withTranscript = counts.sumOf { it.withTranscript }
-    val shows = counts.count { it.withTranscript > 0 }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(bottom = 16.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
-            .clickable(enabled = counts.isNotEmpty(), onClick = onToggle)
-            .padding(12.dp),
-    ) {
-        Text("Transcripts in your feeds", style = MaterialTheme.typography.titleSmall)
-        Text(
-            if (counts.isEmpty()) "Subscribe to some podcasts to see how many publish transcripts."
-            else "$withTranscript of $total episodes have one, from $shows of ${counts.size} shows. " +
-                if (expanded) "Tap to hide." else "Tap to see which.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (expanded) {
-            counts.forEach { c ->
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                    Text(c.podcastTitle, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text(
-                        "${c.withTranscript} / ${c.total}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (c.withTranscript > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 12.dp),
-                    )
-                }
-            }
-            Text(
-                "Counts update when your podcasts refresh (pull down on Home).",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-        }
-    }
 }
 
 @Composable

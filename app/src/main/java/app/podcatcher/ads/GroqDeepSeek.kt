@@ -1,0 +1,145 @@
+package app.podcatcher.ads
+
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.Cache
+import app.podcatcher.data.db.EpisodeEntity
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+
+private const val GROQ_MODEL = "whisper-large-v3-turbo"
+private const val DEEPSEEK_MODEL = "deepseek-flash"
+
+/** Groq runs the open Whisper model: it transcribes the downloaded file with timestamps. */
+@OptIn(UnstableApi::class)
+class GroqTranscriber(private val http: OkHttpClient) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /** Returns the transcript and how many minutes of audio were sent. */
+    fun transcribe(episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double?): Pair<List<TranscriptLine>, Double> {
+        val length = CachedAudio.length(cache, episode.audioUrl)
+        if (length <= 0) throw AdDetectionException("Episode isn't fully downloaded")
+        val minutes = (audioSec ?: 0.0) / 60
+        try {
+            return send(episode, cache, key, 0, length, 0.0) to minutes
+        } catch (e: TooLarge) {
+            // Groq's free tier takes smaller files than paid accounts. MP3 can be cut at any byte
+            // (each frame stands alone), so send it in pieces and shift each piece's timings.
+            if (CachedAudio.mimeType(episode.audioUrl) != "audio/mpeg" || audioSec == null) {
+                throw AdDetectionException("Episode is too big for your Groq plan")
+            }
+            val chunk = 20L * 1024 * 1024
+            val lines = mutableListOf<TranscriptLine>()
+            var position = 0L
+            while (position < length) {
+                val size = minOf(chunk, length - position)
+                val offsetSec = audioSec * position / length // exact for constant bitrate, close otherwise
+                lines += send(episode, cache, key, position, size, offsetSec)
+                position += size
+            }
+            return lines to minutes
+        }
+    }
+
+    private class TooLarge : Exception()
+
+    private fun send(episode: EpisodeEntity, cache: Cache, key: String, position: Long, size: Long, offsetSec: Double): List<TranscriptLine> {
+        val mime = CachedAudio.mimeType(episode.audioUrl)
+        val ext = when (mime) { "audio/mp4" -> "m4a"; "audio/ogg" -> "ogg"; "audio/wav" -> "wav"; else -> "mp3" }
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("model", GROQ_MODEL)
+            .addFormDataPart("response_format", "verbose_json")
+            .addFormDataPart("timestamp_granularities[]", "segment")
+            .addFormDataPart("file", "episode.$ext", CachedAudio.requestBody(cache, episode.audioUrl, size, mime, position))
+            .build()
+        val request = Request.Builder()
+            .url("https://api.groq.com/openai/v1/audio/transcriptions")
+            .header("Authorization", "Bearer $key")
+            .post(body)
+            .build()
+        http.newCall(request).execute().use { r ->
+            val text = r.body?.string().orEmpty()
+            when {
+                r.code == 413 || (r.code == 400 && text.contains("too large", ignoreCase = true)) -> throw TooLarge()
+                r.code == 401 || r.code == 403 -> throw AdDetectionException("Groq key was rejected")
+                r.code == 429 -> throw IOException("Groq rate limit reached")
+                !r.isSuccessful -> throw IOException("Groq error ${r.code}")
+            }
+            val segments = json.parseToJsonElement(text).jsonObject["segments"]?.jsonArray.orEmpty()
+            return segments.mapNotNull { s ->
+                val o = s.jsonObject
+                val t = o["text"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val start = o["start"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
+                val end = o["end"]?.jsonPrimitive?.doubleOrNull ?: start
+                if (t.isEmpty()) null else TranscriptLine(start + offsetSec, end + offsetSec, t)
+            }
+        }
+    }
+}
+
+/** DeepSeek (open-weight model, DeepSeek's own API) reads the transcript and returns the ads as JSON. */
+class DeepSeekReader(private val http: OkHttpClient) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun findAds(systemPrompt: String, userPrompt: String, key: String): Pair<String, Usage> {
+        val body = buildJsonObject {
+            put("model", DEEPSEEK_MODEL)
+            put("messages", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "system")
+                    // JSON mode needs the word "json" and an example of the shape in the prompt.
+                    put("content", systemPrompt + "\n\n" + JSON_INSTRUCTIONS)
+                })
+                add(buildJsonObject { put("role", "user"); put("content", userPrompt) })
+            })
+            putJsonObject("response_format") { put("type", "json_object") }
+            put("max_tokens", 4000)
+            put("stream", false)
+        }.toString()
+        val request = Request.Builder()
+            .url("https://api.deepseek.com/chat/completions")
+            .header("Authorization", "Bearer $key")
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(request).execute().use { r ->
+            val text = r.body?.string().orEmpty()
+            when {
+                r.code == 401 -> throw AdDetectionException("DeepSeek key was rejected")
+                r.code == 402 -> throw AdDetectionException("DeepSeek balance is empty. Top up at platform.deepseek.com")
+                r.code == 429 || r.code == 503 -> throw IOException("DeepSeek is busy")
+                !r.isSuccessful -> throw IOException("DeepSeek error ${r.code}")
+            }
+            val root = json.parseToJsonElement(text).jsonObject
+            val choice = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+            val content = choice?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (content.isBlank()) throw IOException("DeepSeek returned an empty answer") // retried by the worker
+            val usage = root["usage"] as? JsonObject
+            val input = usage?.get("prompt_tokens")?.jsonPrimitive?.longOrNull ?: 0
+            val output = usage?.get("completion_tokens")?.jsonPrimitive?.longOrNull ?: 0
+            val cost = input * Prices.DEEPSEEK_INPUT_PER_M / 1e6 + output * Prices.DEEPSEEK_OUTPUT_PER_M / 1e6
+            return content to Usage(inputTokens = input, outputTokens = output, costUsd = cost)
+        }
+    }
+
+    private companion object {
+        const val JSON_INSTRUCTIONS = """Reply with json only, in exactly this shape:
+{"ads": [{"start_seconds": 312.4, "end_seconds": 401.0, "sponsor": "Example Brand"}]}
+Use {"ads": []} when there are no ads."""
+    }
+}
