@@ -47,6 +47,8 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PauseCircle
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material3.DropdownMenu
@@ -255,24 +257,32 @@ private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: Epi
             if (progress != null) ListenProgressBar(progress, Modifier.padding(top = 8.dp))
         }
         if (ctx.queueEnabled) QueueButton(ep, ctx, actions)
-        // Age above the download button, length below it.
+        // Age above the play button, length below it.
+        val playing = isCurrent && ctx.player.isPlaying
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(start = 8.dp)) {
             Text(
                 formatAge(ep.pubDate),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            DownloadButton(download, onDownload = { actions.download(ep) }, onRemove = { actions.removeDownload(ep.id) })
+            IconButton(onClick = { if (isCurrent) actions.togglePlayPause() else actions.play(ep) }) {
+                Icon(
+                    if (playing) Icons.Filled.PauseCircle else Icons.Filled.PlayCircle,
+                    contentDescription = if (playing) "Pause" else "Play",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(32.dp),
+                )
+            }
             Text(
                 episodeLength(ep, ctx).orEmpty(),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More options") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                val playing = isCurrent && ctx.player.isPlaying
                 DropdownMenuItem(
                     text = { Text(if (playing) "Pause" else "Play") },
                     leadingIcon = { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null) },
@@ -297,6 +307,8 @@ private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: Epi
                     onClick = { menu = false; actions.setPlayed(ep, !played) },
                 )
             }
+        }
+        DownloadButton(download, onDownload = { actions.download(ep) }, onRemove = { actions.removeDownload(ep.id) })
         }
     }
 }
