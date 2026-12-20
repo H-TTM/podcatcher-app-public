@@ -31,9 +31,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import app.podcatcher.data.ApiCredentials
+import app.podcatcher.data.AppSettings
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Switch
+import androidx.compose.ui.Alignment
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
-fun SettingsScreen(credentials: ApiCredentials, onBack: () -> Unit) {
+fun SettingsScreen(credentials: ApiCredentials, settings: AppSettings, onBack: () -> Unit) {
+    val queueEnabled by settings.queueEnabled.collectAsStateWithLifecycle()
     var key by rememberSaveable { mutableStateOf(credentials.key) }
     var secret by rememberSaveable { mutableStateOf(credentials.secret) }
     var showSecret by rememberSaveable { mutableStateOf(false) }
@@ -45,6 +51,17 @@ fun SettingsScreen(credentials: ApiCredentials, onBack: () -> Unit) {
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
         )
         Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 24.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Queue & history", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Adds a queue button next to each download button, and an Activity tab with your queue and listening history.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = queueEnabled, onCheckedChange = settings::setQueueEnabled, modifier = Modifier.padding(start = 16.dp))
+            }
             Text("Podcast Index API", style = MaterialTheme.typography.titleMedium)
             Text(
                 "Optional. Without a key, search uses the Apple Podcasts directory. With one, it uses Podcast Index. The key is stored only on this phone.",

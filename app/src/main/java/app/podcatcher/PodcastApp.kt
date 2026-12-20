@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import app.podcatcher.data.ApiCredentials
+import app.podcatcher.data.AppSettings
 import app.podcatcher.data.PodcastIndexApi
 import app.podcatcher.data.PodcastRepository
 import app.podcatcher.data.db.AppDatabase
@@ -42,6 +43,7 @@ class AppContainer(private val app: Application) {
         .build()
 
     val credentials = ApiCredentials(app)
+    val settings = AppSettings(app)
     private val api = PodcastIndexApi(http, credentials)
 
     val repository = PodcastRepository(api, db.podcastDao(), http)

@@ -39,6 +39,16 @@ import app.podcatcher.data.db.EpisodeEntity
 import app.podcatcher.ui.Artwork
 import app.podcatcher.ui.EpisodeActions
 import app.podcatcher.ui.DownloadButton
+import app.podcatcher.ui.QueueButton
+import app.podcatcher.ui.formatAge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Row
 import app.podcatcher.ui.EpisodeContext
 import app.podcatcher.ui.rememberArtworkColor
@@ -108,19 +118,54 @@ fun PodcastScreen(
     val subscribed by vm.isSubscribed.collectAsStateWithLifecycle()
     val header = vm.header
     val tint = rememberArtworkColor(header?.imageUrl)
-    val surface = MaterialTheme.colorScheme.surface
+    var showDetails by rememberSaveable { mutableStateOf(false) }
+    var confirmSubscription by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = {},
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = tint?.copy(alpha = 0.35f)?.compositeOver(surface) ?: surface,
-            ),
+            title = {
+                // Tap the artwork or name to show or hide the full podcast details.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable(enabled = header != null) { showDetails = !showDetails },
+                ) {
+                    Artwork(header?.imageUrl, 36.dp, corner = 6.dp)
+                    Text(
+                        header?.title.orEmpty(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = 12.dp).weight(1f, fill = false),
+                    )
+                    if (header != null) {
+                        Icon(
+                            if (showDetails) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (showDetails) "Hide details" else "Show details",
+                            modifier = Modifier.padding(start = 4.dp).size(20.dp),
+                        )
+                    }
+                }
+            },
+            actions = {
+                if (header != null) {
+                    IconButton(onClick = { confirmSubscription = true }) {
+                        Icon(
+                            if (subscribed) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                            contentDescription = if (subscribed) "Subscribed" else "Not subscribed",
+                            tint = if (subscribed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
         )
         LazyColumn(Modifier.fillMaxSize()) {
             if (header != null) {
-                item { Header(header, subscribed, tint, vm::toggleSubscription) }
+                item {
+                    AnimatedVisibility(visible = showDetails) {
+                        Header(header, subscribed, tint, onToggle = { confirmSubscription = true })
+                    }
+                }
             }
             if (vm.loading && vm.episodes.isEmpty()) {
                 item {
@@ -137,24 +182,34 @@ fun PodcastScreen(
                     }
                 }
             }
-            if (vm.episodes.isNotEmpty()) {
-                item {
-                    Text(
-                        "${vm.episodes.size} episodes",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
-                    )
-                }
-            }
             items(vm.episodes, key = { it.id }) { ep ->
                 EpisodeTitleRow(ep, ctx, actions)
                 HorizontalDivider()
             }
         }
     }
+
+    if (confirmSubscription && header != null) {
+        AlertDialog(
+            onDismissRequest = { confirmSubscription = false },
+            title = { Text(if (subscribed) "Unsubscribe?" else "Subscribe?") },
+            text = {
+                Text(
+                    if (subscribed) "Remove ${header.title} from your podcasts? Downloaded episodes stay in Downloads."
+                    else "Add ${header.title} to your podcasts?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmSubscription = false; vm.toggleSubscription() }) {
+                    Text(if (subscribed) "Unsubscribe" else "Subscribe")
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmSubscription = false }) { Text("Cancel") } },
+        )
+    }
 }
 
-/** One line per episode: title (dimmed once played) and a download button. Tap for details. */
+/** One line per episode: title (dimmed once played), how long ago it came out, and actions. */
 @Composable
 private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: EpisodeActions) {
     val played = ctx.states[ep.id]?.completed == true
@@ -178,6 +233,13 @@ private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: Epi
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(vertical = 8.dp),
         )
+        Text(
+            formatAge(ep.pubDate),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 12.dp),
+        )
+        if (ctx.queueEnabled) QueueButton(ep, ctx, actions)
         DownloadButton(ctx.downloads[ep.id], onDownload = { actions.download(ep) }, onRemove = { actions.removeDownload(ep.id) })
     }
 }

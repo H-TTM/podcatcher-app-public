@@ -47,12 +47,12 @@ import kotlinx.coroutines.launch
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
-private val tabs = listOf(
+private val baseTabs = listOf(
     Tab("home", "Home", Icons.Filled.Home),
-    Tab("explore", "Explore", Icons.Filled.Explore),
     Tab("downloads", "Downloads", Icons.Filled.DownloadForOffline),
-    Tab("activity", "Activity", Icons.AutoMirrored.Filled.QueueMusic),
+    Tab("explore", "Explore", Icons.Filled.Explore),
 )
+private val activityTab = Tab("activity", "Activity", Icons.AutoMirrored.Filled.QueueMusic)
 
 @Composable
 fun AppRoot(container: AppContainer, player: PlayerController) {
@@ -65,12 +65,14 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     val states by statesFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
     val queueFlow = remember(repo) { repo.queue() }
     val queue by queueFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val queueEnabled by container.settings.queueEnabled.collectAsStateWithLifecycle()
+    val tabs = if (queueEnabled) baseTabs + activityTab else baseTabs
     val backStack by nav.currentBackStackEntryAsState()
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     // Episodes the user tapped, so the episode page opens instantly.
     val openedEpisodes = remember { mutableStateMapOf<String, EpisodeEntity>() }
 
-    val ctx = EpisodeContext(playerState, downloads, states, remember(queue) { queue.map { it.id }.toSet() })
+    val ctx = EpisodeContext(playerState, downloads, states, remember(queue) { queue.map { it.id }.toSet() }, queueEnabled)
 
     val openPodcast: (String) -> Unit = { url -> nav.navigate("podcast/${Uri.encode(url)}") }
     val actions = remember(player, container) {
@@ -137,7 +139,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                 )
             }
             composable("downloads") { DownloadsScreen(ctx, actions) }
-            composable("settings") { SettingsScreen(container.credentials, onBack = { nav.popBackStack() }) }
+            composable("settings") { SettingsScreen(container.credentials, container.settings, onBack = { nav.popBackStack() }) }
             composable(
                 "podcast/{feedUrl}",
                 arguments = listOf(navArgument("feedUrl") { type = NavType.StringType }),

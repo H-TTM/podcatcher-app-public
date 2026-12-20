@@ -74,6 +74,7 @@ data class EpisodeContext(
     val downloads: Map<String, DownloadItem>,
     val states: Map<String, EpisodeStateEntity>,
     val queuedIds: Set<String>,
+    val queueEnabled: Boolean = false,
 )
 
 class EpisodeActions(
@@ -192,12 +193,8 @@ fun EpisodeActionIcons(
     showGoToPodcast: Boolean,
     extraMenuItems: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
-    val queued = episode.id in ctx.queuedIds
     val completed = ctx.states[episode.id]?.completed == true
-    IconButton(onClick = { if (queued) actions.removeFromQueue(episode.id) else actions.addToQueue(episode) }) {
-        if (queued) Icon(Icons.AutoMirrored.Filled.PlaylistAddCheck, "Remove from queue", tint = MaterialTheme.colorScheme.primary)
-        else Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to queue")
-    }
+    if (ctx.queueEnabled) QueueButton(episode, ctx, actions)
     DownloadButton(ctx.downloads[episode.id], onDownload = { actions.download(episode) }, onRemove = { actions.removeDownload(episode.id) })
     var menu by remember { mutableStateOf(false) }
     Box {
@@ -214,6 +211,15 @@ fun EpisodeActionIcons(
                 DropdownMenuItem(text = { Text("Go to podcast") }, onClick = { menu = false; actions.openPodcast(episode.feedUrl) })
             }
         }
+    }
+}
+
+@Composable
+fun QueueButton(episode: EpisodeEntity, ctx: EpisodeContext, actions: EpisodeActions) {
+    val queued = episode.id in ctx.queuedIds
+    IconButton(onClick = { if (queued) actions.removeFromQueue(episode.id) else actions.addToQueue(episode) }) {
+        if (queued) Icon(Icons.AutoMirrored.Filled.PlaylistAddCheck, "Remove from queue", tint = MaterialTheme.colorScheme.primary)
+        else Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to queue")
     }
 }
 
