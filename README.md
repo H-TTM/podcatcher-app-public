@@ -20,6 +20,13 @@ PODCASTINDEX_API_SECRET=your_secret
 Environment variables with the same names also work (e.g. for CI). Note that values compiled into
 an APK can be extracted from it; this keeps them out of source control, not out of the app.
 
+## Ad skipping
+
+Optional. When an episode finishes downloading, the app uploads that exact file to Deepgram for a
+timestamped transcript, then asks Claude (`claude-haiku-5-5`) which parts are ads. The player skips
+those parts and offers Undo. Enter a Deepgram key and an Anthropic API key in Settings; they are stored
+only on the device, never in this repository.
+
 ## Build & install
 
 ```

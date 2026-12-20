@@ -37,7 +37,13 @@ data class PlayerUiState(
     val skipSilence: Boolean = false,
     val sleepEndsAt: Long = 0,
     val sleepEndOfEpisode: Boolean = false,
-)
+    val adSkippedAt: Long = 0,
+    val adSkippedMs: Long = 0,
+    val adSkippedLabel: String = "",
+) {
+    /** True for a few seconds after an ad is skipped, while Undo is offered. */
+    val recentlySkippedAd: Boolean get() = adSkippedAt > 0 && System.currentTimeMillis() - adSkippedAt < 8_000
+}
 
 /** UI-side handle on PlaybackService via a MediaController. */
 class PlayerController(context: Context, private val repo: PodcastRepository) {
@@ -70,7 +76,7 @@ class PlayerController(context: Context, private val repo: PodcastRepository) {
             while (isActive) {
                 delay(500)
                 val c = controller
-                if (c?.isPlaying == true || _state.value.sleepEndsAt > 0) refresh()
+                if (c?.isPlaying == true || _state.value.sleepEndsAt > 0 || _state.value.adSkippedAt > 0) refresh()
             }
         }
     }
@@ -92,6 +98,9 @@ class PlayerController(context: Context, private val repo: PodcastRepository) {
             skipSilence = extras.getBoolean(PlayerCommands.EXTRA_SKIP_SILENCE),
             sleepEndsAt = extras.getLong(PlayerCommands.EXTRA_SLEEP_ENDS_AT),
             sleepEndOfEpisode = extras.getBoolean(PlayerCommands.EXTRA_SLEEP_END_OF_EPISODE),
+            adSkippedAt = extras.getLong(PlayerCommands.EXTRA_AD_SKIPPED_AT),
+            adSkippedMs = extras.getLong(PlayerCommands.EXTRA_AD_SKIPPED_MS),
+            adSkippedLabel = extras.getString(PlayerCommands.EXTRA_AD_SKIPPED_LABEL).orEmpty(),
         )
     }
 
@@ -131,6 +140,8 @@ class PlayerController(context: Context, private val repo: PodcastRepository) {
     fun setSleepTimer(minutes: Int) = send(PlayerCommands.SLEEP_TIMER) {
         putInt(PlayerCommands.ARG_MINUTES, minutes)
     }
+
+    fun undoAdSkip() = send(PlayerCommands.UNDO_AD_SKIP) {}
 
     private fun send(action: String, args: Bundle.() -> Unit) {
         controller?.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), Bundle().apply(args))

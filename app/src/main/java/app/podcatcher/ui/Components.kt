@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import androidx.palette.graphics.Palette
+import app.podcatcher.ads.AdScan
+import app.podcatcher.ads.AdScanStatus
 import app.podcatcher.data.db.EpisodeEntity
 import app.podcatcher.data.db.EpisodeStateEntity
 import app.podcatcher.playback.DownloadItem
@@ -75,6 +77,7 @@ data class EpisodeContext(
     val states: Map<String, EpisodeStateEntity>,
     val queuedIds: Set<String>,
     val queueEnabled: Boolean = false,
+    val adScans: Map<String, AdScan> = emptyMap(),
 )
 
 class EpisodeActions(
@@ -87,7 +90,25 @@ class EpisodeActions(
     val setPlayed: (EpisodeEntity, Boolean) -> Unit,
     val openEpisode: (EpisodeEntity) -> Unit,
     val openPodcast: (String) -> Unit,
+    val scanAds: (String) -> Unit = {},
 )
+
+/** One-line ad scan status, e.g. "3 ads · 4 min skipped". Null when there's nothing to say. */
+fun adStatusText(scan: AdScan?): String? = when (scan?.status) {
+    null -> null
+    AdScanStatus.WAITING -> "Waiting to check for ads"
+    AdScanStatus.ANALYSING -> "Checking for ads…"
+    AdScanStatus.FAILED -> "Ad check failed" + (scan.error?.let { ": $it" } ?: "")
+    AdScanStatus.DONE -> if (scan.segments.isEmpty()) "No ads found" else {
+        val n = scan.segments.size
+        "$n ad${if (n == 1) "" else "s"} skipped · " + formatAdLength(scan.totalMs)
+    }
+}
+
+fun formatAdLength(ms: Long): String {
+    val sec = (ms / 1000).coerceAtLeast(1)
+    return if (sec < 60) "${sec}s" else "${sec / 60}m ${sec % 60}s"
+}
 
 @Composable
 fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, corner: Dp = 8.dp) {

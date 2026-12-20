@@ -1,5 +1,12 @@
 package app.podcatcher.ui.screens
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import app.podcatcher.ads.AdSegment
+import app.podcatcher.ui.formatAdLength
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -60,7 +67,7 @@ private fun PlayerUiState.fraction() =
 private fun Float.speedLabel() = "%.1fx".format(this)
 
 @Composable
-fun MiniPlayer(state: PlayerUiState, onToggle: () -> Unit, onClick: () -> Unit) {
+fun MiniPlayer(state: PlayerUiState, onToggle: () -> Unit, onUndoAd: () -> Unit, onClick: () -> Unit) {
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column {
             LinearProgressIndicator(
@@ -68,6 +75,7 @@ fun MiniPlayer(state: PlayerUiState, onToggle: () -> Unit, onClick: () -> Unit) 
                 drawStopIndicator = {},
                 modifier = Modifier.fillMaxWidth().height(2.dp),
             )
+            if (state.recentlySkippedAd) AdSkippedBar(state, onUndoAd, Modifier.padding(horizontal = 8.dp))
             Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Artwork(state.artworkUrl, 48.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -87,7 +95,7 @@ fun MiniPlayer(state: PlayerUiState, onToggle: () -> Unit, onClick: () -> Unit) 
 }
 
 @Composable
-fun NowPlayingSheet(state: PlayerUiState, player: PlayerController, onDismiss: () -> Unit) {
+fun NowPlayingSheet(state: PlayerUiState, player: PlayerController, ads: List<AdSegment>, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var dragging by remember { mutableStateOf<Float?>(null) }
     var showSpeed by remember { mutableStateOf(false) }
@@ -134,6 +142,7 @@ fun NowPlayingSheet(state: PlayerUiState, player: PlayerController, onDismiss: (
                 },
                 enabled = state.durationMs > 0,
             )
+            if (ads.isNotEmpty() && state.durationMs > 0) AdMarkers(ads, state.durationMs)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatClock((shown * state.durationMs).toLong()), style = MaterialTheme.typography.labelMedium)
                 Text(
@@ -157,6 +166,7 @@ fun NowPlayingSheet(state: PlayerUiState, player: PlayerController, onDismiss: (
                     Icon(Icons.Filled.Forward30, "Forward 30 seconds", Modifier.size(36.dp))
                 }
             }
+            if (state.recentlySkippedAd) AdSkippedBar(state, player::undoAdSkip, Modifier.padding(top = 8.dp))
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { showSpeed = true }) {
@@ -172,6 +182,38 @@ fun NowPlayingSheet(state: PlayerUiState, player: PlayerController, onDismiss: (
 
     if (showSpeed) SpeedDialog(state, player, onDismiss = { showSpeed = false })
     if (showSleep) SleepDialog(state, player, onDismiss = { showSleep = false })
+}
+
+/** "Skipped ad (1m 20s) · Undo", shown for a few seconds after an ad is skipped. */
+@Composable
+private fun AdSkippedBar(state: PlayerUiState, onUndo: () -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            buildString {
+                append("Skipped ")
+                append(state.adSkippedLabel.takeIf { it.isNotBlank() && it != "Ad break" }?.let { "$it ad" } ?: "ad")
+                append(" (").append(formatAdLength(state.adSkippedMs)).append(")")
+            },
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.tertiary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onUndo) { Text("Undo") }
+    }
+}
+
+/** Marks where the ads are, lined up under the seek bar. */
+@Composable
+private fun AdMarkers(ads: List<AdSegment>, durationMs: Long) {
+    val color = MaterialTheme.colorScheme.tertiary
+    Canvas(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(4.dp)) {
+        ads.forEach { ad ->
+            val start = (ad.startMs.toFloat() / durationMs).coerceIn(0f, 1f) * size.width
+            val end = (ad.endMs.toFloat() / durationMs).coerceIn(0f, 1f) * size.width
+            drawRoundRect(color, Offset(start, 0f), Size((end - start).coerceAtLeast(3f), size.height), CornerRadius(2f, 2f))
+        }
+    }
 }
 
 private fun sleepLabel(state: PlayerUiState): String = when {

@@ -1,5 +1,10 @@
 package app.podcatcher.ui.screens
 
+import androidx.compose.material3.TextButton
+import app.podcatcher.ads.AdScanStatus
+import app.podcatcher.playback.DownloadStatus
+import app.podcatcher.ui.adStatusText
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -109,6 +114,21 @@ fun EpisodeScreen(
                 PlayPill(ep, ctx.states[ep.id], ctx.player, actions)
                 Spacer(Modifier.weight(1f))
                 EpisodeActionIcons(ep, ctx, actions, showGoToPodcast = true)
+            }
+            if (ctx.downloads[ep.id]?.status == DownloadStatus.COMPLETED) {
+                val scan = ctx.adScans[ep.id]
+                val busy = scan?.status == AdScanStatus.WAITING || scan?.status == AdScanStatus.ANALYSING
+                Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        adStatusText(scan) ?: "Not checked for ads",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (scan?.status == AdScanStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!busy) TextButton(onClick = { actions.scanAds(ep.id) }) {
+                        Text(if (scan?.status == AdScanStatus.DONE) "Check again" else "Check for ads")
+                    }
+                }
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             if (notes != null) {

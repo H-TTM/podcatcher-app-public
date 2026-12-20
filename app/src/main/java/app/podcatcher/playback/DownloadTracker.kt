@@ -34,6 +34,8 @@ data class DownloadItem(
 class DownloadTracker(
     private val context: Context,
     private val manager: DownloadManager,
+    private val onCompleted: (String) -> Unit = {},
+    private val onRemoved: (String) -> Unit = {},
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val _items = MutableStateFlow<Map<String, DownloadItem>>(emptyMap())
@@ -42,10 +44,14 @@ class DownloadTracker(
     init {
         manager.addListener(object : DownloadManager.Listener {
             override fun onInitialized(downloadManager: DownloadManager) = reloadAll()
-            override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) =
+            override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) {
+                val wasComplete = _items.value[download.request.id]?.status == DownloadStatus.COMPLETED
                 put(download)
+                if (download.state == Download.STATE_COMPLETED && !wasComplete) onCompleted(download.request.id)
+            }
             override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
                 _items.update { it - download.request.id }
+                onRemoved(download.request.id)
             }
         })
         if (manager.isInitialized) reloadAll()

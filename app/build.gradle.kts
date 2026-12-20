@@ -50,6 +50,9 @@ android {
             signingConfig = signingConfigs.getByName("shared")
         }
     }
+    packaging {
+        resources.excludes += setOf("META-INF/*.md", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -97,4 +100,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.palette:palette-ktx:1.0.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
+    implementation("com.anthropic:anthropic-java:3.25.0")
 }

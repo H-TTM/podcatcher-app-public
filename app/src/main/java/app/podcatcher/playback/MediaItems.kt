@@ -18,6 +18,10 @@ object PlayerCommands {
     const val EXTRA_SLEEP_ENDS_AT = "sleep_ends_at"
     const val EXTRA_SLEEP_END_OF_EPISODE = "sleep_end_of_episode"
     const val EXTRA_SKIP_SILENCE = "skip_silence"
+    const val UNDO_AD_SKIP = "app.podcatcher.UNDO_AD_SKIP"
+    const val EXTRA_AD_SKIPPED_AT = "ad_skipped_at"      // wall-clock time of the last skip, 0 if none
+    const val EXTRA_AD_SKIPPED_MS = "ad_skipped_ms"      // length of the skipped ad
+    const val EXTRA_AD_SKIPPED_LABEL = "ad_skipped_label"
 }
 
 fun EpisodeEntity.toMediaItem(): MediaItem = MediaItem.Builder()

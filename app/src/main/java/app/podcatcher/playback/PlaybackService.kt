@@ -20,6 +20,8 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import app.podcatcher.ads.AdScanStatus
+import app.podcatcher.ads.AdSegment
 import app.podcatcher.appContainer
 import app.podcatcher.ui.MainActivity
 import com.google.common.collect.ImmutableList
@@ -44,6 +46,17 @@ class PlaybackService : MediaSessionService() {
     private val scope get() = appContainer.appScope
     private val prefs by lazy { getSharedPreferences("playback_settings", Context.MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
+
+    // Ad skipping: segments the user chose to hear (via Undo) are left alone.
+    private val keptAds = mutableSetOf<Pair<String, Long>>()
+    private var lastSkip: Pair<String, AdSegment>? = null
+    private var lastSkipAt = 0L
+    private val adTick = object : Runnable {
+        override fun run() {
+            skipAdIfInOne()
+            handler.postDelayed(this, 500)
+        }
+    }
 
     private var sleepEndsAt = 0L
     private var sleepAtEndOfEpisode = false
@@ -114,6 +127,7 @@ class PlaybackService : MediaSessionService() {
             .build()
         publishExtras()
         handler.post(saveTick)
+        handler.post(adTick)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -124,6 +138,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(saveTick)
+        handler.removeCallbacks(adTick)
         handler.removeCallbacks(sleepRunnable)
         saveProgress()
         session?.release()
@@ -156,6 +171,30 @@ class PlaybackService : MediaSessionService() {
         scope.launch { repo.savePlayback(episode, position, duration, completed = false) }
     }
 
+    private fun skipAdIfInOne() {
+        if (!player.isPlaying || !appContainer.settings.adSkipEnabled.value) return
+        val id = player.currentMediaItem?.mediaId ?: return
+        val scan = appContainer.adStore.get(id)?.takeIf { it.status == AdScanStatus.DONE } ?: return
+        val position = player.currentPosition
+        val ad = scan.segments.firstOrNull {
+            position >= it.startMs && position < it.endMs - 1_000 && (id to it.startMs) !in keptAds
+        } ?: return
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+        player.seekTo(if (duration != null) minOf(ad.endMs, duration) else ad.endMs)
+        lastSkip = id to ad
+        lastSkipAt = System.currentTimeMillis()
+        publishExtras()
+    }
+
+    private fun undoAdSkip() {
+        val (id, ad) = lastSkip ?: return
+        keptAds += id to ad.startMs
+        if (player.currentMediaItem?.mediaId == id) player.seekTo(ad.startMs)
+        lastSkip = null
+        lastSkipAt = 0
+        publishExtras()
+    }
+
     private fun setSleepTimer(minutes: Int) {
         handler.removeCallbacks(sleepRunnable)
         sleepAtEndOfEpisode = minutes == -1
@@ -173,6 +212,11 @@ class PlaybackService : MediaSessionService() {
             putLong(PlayerCommands.EXTRA_SLEEP_ENDS_AT, sleepEndsAt)
             putBoolean(PlayerCommands.EXTRA_SLEEP_END_OF_EPISODE, sleepAtEndOfEpisode)
             putBoolean(PlayerCommands.EXTRA_SKIP_SILENCE, player.skipSilenceEnabled)
+            putLong(PlayerCommands.EXTRA_AD_SKIPPED_AT, lastSkipAt)
+            lastSkip?.second?.let {
+                putLong(PlayerCommands.EXTRA_AD_SKIPPED_MS, it.endMs - it.startMs)
+                putString(PlayerCommands.EXTRA_AD_SKIPPED_LABEL, it.label)
+            }
         })
     }
 
@@ -184,6 +228,7 @@ class PlaybackService : MediaSessionService() {
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                 .add(SessionCommand(PlayerCommands.SLEEP_TIMER, Bundle.EMPTY))
                 .add(SessionCommand(PlayerCommands.SKIP_SILENCE, Bundle.EMPTY))
+                .add(SessionCommand(PlayerCommands.UNDO_AD_SKIP, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -198,6 +243,7 @@ class PlaybackService : MediaSessionService() {
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
                 PlayerCommands.SLEEP_TIMER -> setSleepTimer(args.getInt(PlayerCommands.ARG_MINUTES))
+                PlayerCommands.UNDO_AD_SKIP -> undoAdSkip()
                 PlayerCommands.SKIP_SILENCE -> {
                     val enabled = args.getBoolean(PlayerCommands.ARG_ENABLED)
                     player.skipSilenceEnabled = enabled

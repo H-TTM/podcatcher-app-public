@@ -11,7 +11,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.DownloadService
+import androidx.lifecycle.lifecycleScope
 import app.podcatcher.appContainer
+import app.podcatcher.playback.DownloadStatus
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import app.podcatcher.playback.PodcastDownloadService
 
 class MainActivity : ComponentActivity() {
@@ -32,6 +36,14 @@ class MainActivity : ComponentActivity() {
         }
         // Resume any unfinished downloads from a previous run.
         runCatching { DownloadService.start(this, PodcastDownloadService::class.java) }
+
+        // Scan any downloaded episodes that haven't been checked for ads yet.
+        val container = appContainer
+        lifecycleScope.launch {
+            combine(container.downloads.items, container.settings.adSkipEnabled) { items, _ ->
+                items.values.filter { it.status == DownloadStatus.COMPLETED }.map { it.id }
+            }.collect { container.adScanner.scanMissing(it) }
+        }
 
         setContent {
             PodcatcherTheme {

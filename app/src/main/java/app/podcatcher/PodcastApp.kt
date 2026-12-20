@@ -3,6 +3,9 @@ package app.podcatcher
 import android.app.Application
 import android.content.Context
 import androidx.room.Room
+import app.podcatcher.ads.AdDetector
+import app.podcatcher.ads.AdScanner
+import app.podcatcher.ads.AdStore
 import app.podcatcher.data.ApiCredentials
 import app.podcatcher.data.AppSettings
 import app.podcatcher.data.PodcastIndexApi
@@ -48,9 +51,15 @@ class AppContainer(private val app: Application) {
 
     val repository = PodcastRepository(api, db.podcastDao(), http)
 
+    val adStore = AdStore(app)
+    val adDetector = AdDetector(http)
+    val adScanner = AdScanner(app, adStore, settings, credentials)
+
     // Created lazily on the main thread (DownloadManager must live on one looper).
     val media by lazy { MediaComponents(app) }
-    val downloads by lazy { DownloadTracker(app, media.downloadManager) }
+    val downloads by lazy {
+        DownloadTracker(app, media.downloadManager, onCompleted = adScanner::onDownloaded, onRemoved = adScanner::onRemoved)
+    }
 }
 
 val Context.appContainer: AppContainer

@@ -13,8 +13,17 @@ class ApiCredentials(context: Context) {
     fun save(key: String, secret: String) =
         prefs.edit().putString(KEY, key.trim()).putString(SECRET, secret.trim()).apply()
 
+    /** Keys for ad skipping: Deepgram transcribes, Claude finds the ads. */
+    val deepgramKey: String get() = prefs.getString(DEEPGRAM, null).orEmpty()
+    val anthropicKey: String get() = prefs.getString(ANTHROPIC, null).orEmpty()
+
+    fun saveAdKeys(deepgram: String, anthropic: String) =
+        prefs.edit().putString(DEEPGRAM, deepgram.trim()).putString(ANTHROPIC, anthropic.trim()).apply()
+
     private companion object {
         const val KEY = "key"
         const val SECRET = "secret"
+        const val DEEPGRAM = "deepgram_key"
+        const val ANTHROPIC = "anthropic_key"
     }
 }

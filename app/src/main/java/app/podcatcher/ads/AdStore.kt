@@ -1,0 +1,59 @@
+package app.podcatcher.ads
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.security.MessageDigest
+
+@Serializable
+data class AdSegment(val startMs: Long, val endMs: Long, val label: String = "")
+
+enum class AdScanStatus { WAITING, ANALYSING, DONE, FAILED }
+
+@Serializable
+data class AdScan(
+    val status: AdScanStatus,
+    val segments: List<AdSegment> = emptyList(),
+    val error: String? = null,
+) {
+    val totalMs: Long get() = segments.sumOf { it.endMs - it.startMs }
+}
+
+@Serializable
+private data class StoredScan(val id: String, val scan: AdScan)
+
+/** Ad scan results per episode id, kept in small JSON files in app storage. */
+class AdStore(context: Context) {
+    private val dir = File(context.filesDir, "ads").apply { mkdirs() }
+    private val json = Json { ignoreUnknownKeys = true }
+    private val _scans = MutableStateFlow(load())
+    val scans: StateFlow<Map<String, AdScan>> = _scans.asStateFlow()
+
+    fun get(id: String): AdScan? = _scans.value[id]
+
+    fun set(id: String, scan: AdScan) {
+        _scans.update { it + (id to scan) }
+        if (scan.status == AdScanStatus.DONE || scan.status == AdScanStatus.FAILED) {
+            runCatching { file(id).writeText(json.encodeToString(StoredScan.serializer(), StoredScan(id, scan))) }
+        }
+    }
+
+    fun remove(id: String) {
+        _scans.update { it - id }
+        file(id).delete()
+    }
+
+    private fun load(): Map<String, AdScan> = dir.listFiles().orEmpty().mapNotNull { f ->
+        runCatching { json.decodeFromString(StoredScan.serializer(), f.readText()) }.getOrNull()
+    }.associate { it.id to it.scan }
+
+    private fun file(id: String): File {
+        val hash = MessageDigest.getInstance("SHA-1").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }
+        return File(dir, "$hash.json")
+    }
+}

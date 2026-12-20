@@ -33,6 +33,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.podcatcher.AppContainer
+import app.podcatcher.ads.AdScanStatus
+import app.podcatcher.playback.DownloadStatus
 import app.podcatcher.data.db.EpisodeEntity
 import app.podcatcher.ui.screens.ActivityScreen
 import app.podcatcher.ui.screens.DownloadsScreen
@@ -66,13 +68,14 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     val queueFlow = remember(repo) { repo.queue() }
     val queue by queueFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val queueEnabled by container.settings.queueEnabled.collectAsStateWithLifecycle()
+    val adScans by container.adStore.scans.collectAsStateWithLifecycle()
     val tabs = if (queueEnabled) baseTabs + activityTab else baseTabs
     val backStack by nav.currentBackStackEntryAsState()
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     // Episodes the user tapped, so the episode page opens instantly.
     val openedEpisodes = remember { mutableStateMapOf<String, EpisodeEntity>() }
 
-    val ctx = EpisodeContext(playerState, downloads, states, remember(queue) { queue.map { it.id }.toSet() }, queueEnabled)
+    val ctx = EpisodeContext(playerState, downloads, states, remember(queue) { queue.map { it.id }.toSet() }, queueEnabled, adScans)
 
     val openPodcast: (String) -> Unit = { url -> nav.navigate("podcast/${Uri.encode(url)}") }
     val actions = remember(player, container) {
@@ -89,6 +92,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                 nav.navigate("episode/${Uri.encode(ep.id)}")
             },
             openPodcast = openPodcast,
+            scanAds = container.adScanner::enqueue,
         )
     }
 
@@ -96,7 +100,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
         bottomBar = {
             Column {
                 if (playerState.mediaId != null) {
-                    MiniPlayer(playerState, onToggle = player::togglePlayPause, onClick = { showNowPlaying = true })
+                    MiniPlayer(playerState, onToggle = player::togglePlayPause, onUndoAd = player::undoAdSkip, onClick = { showNowPlaying = true })
                 }
                 NavigationBar {
                     tabs.forEach { tab ->
@@ -147,7 +151,15 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                 )
             }
             composable("downloads") { DownloadsScreen(ctx, actions) }
-            composable("settings") { SettingsScreen(container.credentials, container.settings, onBack = { nav.popBackStack() }) }
+            composable("settings") { SettingsScreen(
+                    container.credentials, container.settings,
+                    onAdKeysSaved = {
+                        container.adScanner.scanMissing(
+                            downloads.values.filter { it.status == DownloadStatus.COMPLETED }.map { it.id }
+                        )
+                    },
+                    onBack = { nav.popBackStack() },
+                ) }
             composable(
                 "podcast/{feedUrl}",
                 arguments = listOf(navArgument("feedUrl") { type = NavType.StringType }),
@@ -166,6 +178,10 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     }
 
     if (showNowPlaying && playerState.mediaId != null) {
-        NowPlayingSheet(playerState, player, onDismiss = { showNowPlaying = false })
+        NowPlayingSheet(
+            playerState, player,
+            ads = adScans[playerState.mediaId]?.takeIf { it.status == AdScanStatus.DONE }?.segments.orEmpty(),
+            onDismiss = { showNowPlaying = false },
+        )
     }
 }
