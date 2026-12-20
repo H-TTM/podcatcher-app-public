@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import app.podcatcher.playback.DownloadStatus
 import app.podcatcher.ui.Artwork
 import app.podcatcher.ui.DownloadButton
+import app.podcatcher.ui.EpisodeArtwork
 import app.podcatcher.ui.EpisodeActions
 import app.podcatcher.ui.EpisodeContext
 import app.podcatcher.ui.formatMinutes
@@ -62,7 +63,7 @@ fun DownloadsScreen(ctx: EpisodeContext, actions: EpisodeActions) {
                         .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Artwork(ep.imageUrl, 56.dp)
+                    EpisodeArtwork(ep.imageUrl, 56.dp, played)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(
                             ep.podcastTitle,

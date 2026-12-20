@@ -102,6 +102,29 @@ fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, corner: Dp = 
     )
 }
 
+private val PlayedGreen = Color(0xFF34A853)
+
+/** Episode artwork with a small green tick in the corner once played. */
+@Composable
+fun EpisodeArtwork(url: String?, size: Dp, played: Boolean, corner: Dp = 8.dp) {
+    Box {
+        Artwork(url, size, corner = corner)
+        if (played) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(3.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(PlayedGreen),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Check, "Played", tint = Color.White, modifier = Modifier.size(14.dp))
+            }
+        }
+    }
+}
+
 private val artworkColors = ConcurrentHashMap<String, Color>()
 
 /** Vibrant colour picked from a podcast's artwork, used to tint headers and the player. */
