@@ -38,7 +38,8 @@ import app.podcatcher.data.PodcastRepository
 import app.podcatcher.data.db.EpisodeEntity
 import app.podcatcher.ui.Artwork
 import app.podcatcher.ui.EpisodeActions
-import app.podcatcher.ui.EpisodeCard
+import app.podcatcher.ui.DownloadButton
+import androidx.compose.foundation.layout.Row
 import app.podcatcher.ui.EpisodeContext
 import app.podcatcher.ui.rememberArtworkColor
 import androidx.compose.foundation.background
@@ -146,10 +147,38 @@ fun PodcastScreen(
                 }
             }
             items(vm.episodes, key = { it.id }) { ep ->
-                EpisodeCard(ep, ctx, actions)
+                EpisodeTitleRow(ep, ctx, actions)
                 HorizontalDivider()
             }
         }
+    }
+}
+
+/** One line per episode: title (dimmed once played) and a download button. Tap for details. */
+@Composable
+private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: EpisodeActions) {
+    val played = ctx.states[ep.id]?.completed == true
+    val isCurrent = ctx.player.mediaId == ep.id
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { actions.openEpisode(ep) }
+            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            ep.title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = when {
+                isCurrent -> MaterialTheme.colorScheme.primary
+                played -> MaterialTheme.colorScheme.onSurfaceVariant
+                else -> MaterialTheme.colorScheme.onSurface
+            },
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+        )
+        DownloadButton(ctx.downloads[ep.id], onDownload = { actions.download(ep) }, onRemove = { actions.removeDownload(ep.id) })
     }
 }
 

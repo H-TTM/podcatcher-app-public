@@ -26,7 +26,7 @@ import app.podcatcher.ui.EpisodeActions
 import app.podcatcher.ui.EpisodeCard
 import app.podcatcher.ui.EpisodeContext
 
-/** Queue, Downloads and History. */
+/** Queue and History. */
 @Composable
 fun ActivityScreen(
     queue: List<EpisodeEntity>,
@@ -36,13 +36,13 @@ fun ActivityScreen(
     onClearHistory: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val titles = listOf("Queue", "Downloads", "History")
+    val titles = listOf("Queue", "History")
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Activity") },
             actions = {
-                if (tab == 2) IconButton(onClick = onClearHistory) { Icon(Icons.Filled.DeleteSweep, "Clear history") }
+                if (tab == 1) IconButton(onClick = onClearHistory) { Icon(Icons.Filled.DeleteSweep, "Clear history") }
             },
         )
         PrimaryTabRow(selectedTabIndex = tab) {
@@ -60,17 +60,6 @@ fun ActivityScreen(
                     }
                     EpisodeCard(ep, ctx, actions, showPodcast = true, extraMenuItems = menu)
                     HorizontalDivider()
-                }
-            }
-
-            1 -> {
-                val items = ctx.downloads.values.filter { it.episode != null }.sortedByDescending { it.episode!!.pubDate }
-                if (items.isEmpty()) EmptyState("Downloaded episodes appear here and play without a connection.")
-                else LazyColumn {
-                    items(items, key = { it.id }) { item ->
-                        EpisodeCard(item.episode!!, ctx, actions, showPodcast = true)
-                        HorizontalDivider()
-                    }
                 }
             }
 

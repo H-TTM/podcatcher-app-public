@@ -313,6 +313,22 @@ fun formatDate(epochMs: Long): String? {
     }
 }
 
+/** Compact age such as 5m, 3h, 2d, 1w, 4mo, 2y. */
+fun formatAge(epochMs: Long, now: Long = System.currentTimeMillis()): String {
+    if (epochMs <= 0) return ""
+    val minutes = ((now - epochMs) / 60_000).coerceAtLeast(0)
+    val hours = minutes / 60
+    val days = hours / 24
+    return when {
+        minutes < 60 -> "${minutes.coerceAtLeast(1)}m"
+        hours < 24 -> "${hours}h"
+        days < 7 -> "${days}d"
+        days < 30 -> "${days / 7}w"
+        days < 365 -> "${days / 30}mo"
+        else -> "${days / 365}y"
+    }
+}
+
 fun formatMinutes(ms: Long): String {
     val totalMin = ((ms + 59_999) / 60_000).coerceAtLeast(1)
     val h = totalMin / 60

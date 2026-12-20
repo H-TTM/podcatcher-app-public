@@ -1,6 +1,7 @@
 package app.podcatcher.data.db
 
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Database
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -17,6 +18,13 @@ interface PodcastDao {
     // Subscriptions
     @Query("SELECT * FROM subscriptions ORDER BY title COLLATE NOCASE")
     fun subscriptions(): Flow<List<SubscriptionEntity>>
+
+    @Query(
+        "SELECT s.*, MAX(e.pubDate) AS lastEpisodeAt FROM subscriptions s " +
+            "LEFT JOIN episodes e ON e.feedUrl = s.feedUrl " +
+            "GROUP BY s.feedUrl ORDER BY lastEpisodeAt DESC, s.title COLLATE NOCASE"
+    )
+    fun subscriptionsByLatest(): Flow<List<SubscriptionWithLatest>>
 
     @Query("SELECT * FROM subscriptions")
     suspend fun allSubscriptions(): List<SubscriptionEntity>
@@ -87,6 +95,11 @@ interface PodcastDao {
     @Query("UPDATE episode_state SET updatedAt = 0")
     suspend fun clearHistory()
 }
+
+data class SubscriptionWithLatest(
+    @Embedded val sub: SubscriptionEntity,
+    val lastEpisodeAt: Long?,
+)
 
 @Database(
     entities = [SubscriptionEntity::class, EpisodeEntity::class, QueueEntity::class, EpisodeStateEntity::class],

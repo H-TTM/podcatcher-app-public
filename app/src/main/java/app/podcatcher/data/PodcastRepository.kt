@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import app.podcatcher.data.db.PodcastDao
 import app.podcatcher.data.db.SubscriptionEntity
+import app.podcatcher.data.db.SubscriptionWithLatest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -47,6 +48,9 @@ class PodcastRepository(
     suspend fun lookupFeedUrl(appleId: Long): String? = apple.lookupFeedUrl(appleId)
 
     fun subscriptions(): Flow<List<SubscriptionEntity>> = dao.subscriptions()
+
+    /** Subscriptions, most recently updated podcast first. */
+    fun subscriptionsByLatest(): Flow<List<SubscriptionWithLatest>> = dao.subscriptionsByLatest()
 
     /** Newest episodes across all subscriptions, for the Home feed. */
     fun latestEpisodes(): Flow<List<EpisodeEntity>> = dao.latestEpisodes(200)

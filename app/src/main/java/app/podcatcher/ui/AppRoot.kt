@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.Icon
@@ -34,6 +35,7 @@ import androidx.navigation.navArgument
 import app.podcatcher.AppContainer
 import app.podcatcher.data.db.EpisodeEntity
 import app.podcatcher.ui.screens.ActivityScreen
+import app.podcatcher.ui.screens.DownloadsScreen
 import app.podcatcher.ui.screens.EpisodeScreen
 import app.podcatcher.ui.screens.ExploreScreen
 import app.podcatcher.ui.screens.HomeScreen
@@ -41,7 +43,6 @@ import app.podcatcher.ui.screens.MiniPlayer
 import app.podcatcher.ui.screens.NowPlayingSheet
 import app.podcatcher.ui.screens.PodcastScreen
 import app.podcatcher.ui.screens.SettingsScreen
-import app.podcatcher.ui.screens.SubscriptionsScreen
 import kotlinx.coroutines.launch
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
@@ -49,6 +50,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 private val tabs = listOf(
     Tab("home", "Home", Icons.Filled.Home),
     Tab("explore", "Explore", Icons.Filled.Explore),
+    Tab("downloads", "Downloads", Icons.Filled.DownloadForOffline),
     Tab("activity", "Activity", Icons.AutoMirrored.Filled.QueueMusic),
 )
 
@@ -120,8 +122,8 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
         ) {
             composable("home") {
                 HomeScreen(
-                    repo, ctx, actions,
-                    onOpenSubscriptions = { nav.navigate("subscriptions") },
+                    repo,
+                    onOpenPodcast = openPodcast,
                     onExplore = { nav.navigate("explore") { launchSingleTop = true } },
                     onOpenSettings = { nav.navigate("settings") },
                 )
@@ -134,7 +136,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                     onClearHistory = { scope.launch { repo.clearHistory() } },
                 )
             }
-            composable("subscriptions") { SubscriptionsScreen(repo, openPodcast, onBack = { nav.popBackStack() }) }
+            composable("downloads") { DownloadsScreen(ctx, actions) }
             composable("settings") { SettingsScreen(container.credentials, onBack = { nav.popBackStack() }) }
             composable(
                 "podcast/{feedUrl}",

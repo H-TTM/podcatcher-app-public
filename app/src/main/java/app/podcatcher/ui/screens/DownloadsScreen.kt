@@ -1,0 +1,111 @@
+package app.podcatcher.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.podcatcher.playback.DownloadStatus
+import app.podcatcher.ui.Artwork
+import app.podcatcher.ui.DownloadButton
+import app.podcatcher.ui.EpisodeActions
+import app.podcatcher.ui.EpisodeContext
+import app.podcatcher.ui.formatMinutes
+
+/** Everything downloaded, newest first, marked Unplayed / time left / Played. */
+@Composable
+fun DownloadsScreen(ctx: EpisodeContext, actions: EpisodeActions) {
+    val items = ctx.downloads.values.filter { it.episode != null }.sortedByDescending { it.startedAt }
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(title = { Text("Downloads") })
+        if (items.isEmpty()) {
+            EmptyState("Nothing downloaded yet.\nTap the download button next to any episode.")
+            return@Column
+        }
+        LazyColumn {
+            items(items, key = { it.id }) { item ->
+                val ep = item.episode!!
+                val state = ctx.states[ep.id]
+                val isCurrent = ctx.player.mediaId == ep.id
+                val positionMs = if (isCurrent) ctx.player.positionMs else state?.positionMs ?: 0
+                val durationMs = state?.durationMs?.takeIf { it > 0 } ?: (ep.durationSec * 1000)
+                val played = state?.completed == true && !isCurrent
+
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { actions.openEpisode(ep) }
+                        .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Artwork(ep.imageUrl, 56.dp)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(
+                            ep.podcastTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            ep.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (played) FontWeight.Normal else FontWeight.SemiBold,
+                            color = if (played) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                            when {
+                                item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.QUEUED ->
+                                    StatusText("Downloading ${item.percent.toInt()}%")
+                                item.status == DownloadStatus.FAILED ->
+                                    StatusText("Download failed", MaterialTheme.colorScheme.error)
+                                played -> {
+                                    Icon(Icons.Filled.CheckCircle, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.width(4.dp))
+                                    StatusText("Played")
+                                }
+                                positionMs > 0 && durationMs > 0 ->
+                                    StatusText("${formatMinutes(durationMs - positionMs)} left", MaterialTheme.colorScheme.primary)
+                                else -> {
+                                    Spacer(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                                    Spacer(Modifier.width(6.dp))
+                                    StatusText("Unplayed", MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                    DownloadButton(item, onDownload = { actions.download(ep) }, onRemove = { actions.removeDownload(ep.id) })
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusText(text: String, color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Text(text, style = MaterialTheme.typography.labelMedium, color = color)
+}

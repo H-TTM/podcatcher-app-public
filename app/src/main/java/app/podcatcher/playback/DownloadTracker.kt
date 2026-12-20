@@ -26,6 +26,7 @@ data class DownloadItem(
     val status: DownloadStatus,
     val percent: Float,
     val episode: EpisodeEntity?,
+    val startedAt: Long = 0,
 )
 
 /** Exposes Media3 download state as a Compose-friendly StateFlow keyed by episode id. */
@@ -93,6 +94,6 @@ class DownloadTracker(
         val episode = runCatching {
             json.decodeFromString(EpisodeEntity.serializer(), String(request.data, Charsets.UTF_8))
         }.getOrNull()
-        return DownloadItem(request.id, status, percentDownloaded.coerceAtLeast(0f), episode)
+        return DownloadItem(request.id, status, percentDownloaded.coerceAtLeast(0f), episode, startTimeMs)
     }
 }
