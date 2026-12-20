@@ -319,6 +319,43 @@ fun formatDate(epochMs: Long): String? {
     }
 }
 
+/** How far through an episode the listener is (0..1), or null if never started. */
+fun listenProgress(episode: EpisodeEntity, ctx: EpisodeContext): Float? {
+    val state = ctx.states[episode.id]
+    val isCurrent = ctx.player.mediaId == episode.id
+    if (state?.completed == true && !isCurrent) return 1f
+    val position = if (isCurrent) ctx.player.positionMs else state?.positionMs ?: 0
+    val duration = when {
+        isCurrent && ctx.player.durationMs > 0 -> ctx.player.durationMs
+        state != null && state.durationMs > 0 -> state.durationMs
+        else -> episode.durationSec * 1000
+    }
+    if (position <= 0 || duration <= 0) return null
+    return (position.toFloat() / duration).coerceIn(0f, 1f)
+}
+
+/** Episode length, e.g. 45m or 1h 5m. */
+fun episodeLength(episode: EpisodeEntity, ctx: EpisodeContext): String? {
+    val ms = ctx.states[episode.id]?.durationMs?.takeIf { it > 0 } ?: (episode.durationSec * 1000)
+    if (ms <= 0) return null
+    val totalMin = ((ms + 30_000) / 60_000).coerceAtLeast(1)
+    val h = totalMin / 60
+    val m = totalMin % 60
+    return if (h > 0) "${h}h ${m}m" else "${m}m"
+}
+
+/** Thin bar showing how much of an episode has been listened to. */
+@Composable
+fun ListenProgressBar(fraction: Float, modifier: Modifier = Modifier) {
+    LinearProgressIndicator(
+        progress = { fraction },
+        drawStopIndicator = {},
+        gapSize = 0.dp,
+        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+    )
+}
+
 /** Compact age such as 5m, 3h, 2d, 1w, 4mo, 2y. */
 fun formatAge(epochMs: Long, now: Long = System.currentTimeMillis()): String {
     if (epochMs <= 0) return ""

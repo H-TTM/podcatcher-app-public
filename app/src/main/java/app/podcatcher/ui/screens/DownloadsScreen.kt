@@ -32,11 +32,14 @@ import app.podcatcher.ui.DownloadButton
 import app.podcatcher.ui.EpisodeActions
 import app.podcatcher.ui.EpisodeContext
 import app.podcatcher.ui.formatMinutes
+import app.podcatcher.ui.formatDate
+import app.podcatcher.ui.listenProgress
+import app.podcatcher.ui.ListenProgressBar
 
-/** Everything downloaded, newest first, marked Unplayed / time left / Played. */
+/** Everything downloaded, newest episode first, with air date, played status and a progress bar. */
 @Composable
 fun DownloadsScreen(ctx: EpisodeContext, actions: EpisodeActions) {
-    val items = ctx.downloads.values.filter { it.episode != null }.sortedByDescending { it.startedAt }
+    val items = ctx.downloads.values.filter { it.episode != null }.sortedByDescending { it.episode!!.pubDate }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("Downloads") })
         if (items.isEmpty()) {
@@ -73,10 +76,15 @@ fun DownloadsScreen(ctx: EpisodeContext, actions: EpisodeActions) {
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = if (played) FontWeight.Normal else FontWeight.SemiBold,
                             color = if (played) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        listenProgress(ep, ctx)?.let { ListenProgressBar(it, Modifier.padding(top = 6.dp)) }
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                            formatDate(ep.pubDate)?.let {
+                                StatusText(it)
+                                StatusText("  ·  ")
+                            }
                             when {
                                 item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.QUEUED ->
                                     StatusText("Downloading ${item.percent.toInt()}%")

@@ -41,8 +41,13 @@ import app.podcatcher.ui.EpisodeActions
 import app.podcatcher.ui.DownloadButton
 import app.podcatcher.ui.QueueButton
 import app.podcatcher.ui.formatAge
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import app.podcatcher.ui.ListenProgressBar
+import app.podcatcher.ui.episodeLength
+import app.podcatcher.ui.listenProgress
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
@@ -140,8 +145,8 @@ fun PodcastScreen(
                     )
                     if (header != null) {
                         Icon(
-                            if (showDetails) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                            contentDescription = if (showDetails) "Hide details" else "Show details",
+                            Icons.Filled.ExpandMore,
+                            contentDescription = "Podcast details",
                             modifier = Modifier.padding(start = 4.dp).size(20.dp),
                         )
                     }
@@ -160,13 +165,6 @@ fun PodcastScreen(
             },
         )
         LazyColumn(Modifier.fillMaxSize()) {
-            if (header != null) {
-                item {
-                    AnimatedVisibility(visible = showDetails) {
-                        Header(header, subscribed, tint, onToggle = { confirmSubscription = true })
-                    }
-                }
-            }
             if (vm.loading && vm.episodes.isEmpty()) {
                 item {
                     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -185,6 +183,17 @@ fun PodcastScreen(
             items(vm.episodes, key = { it.id }) { ep ->
                 EpisodeTitleRow(ep, ctx, actions)
                 HorizontalDivider()
+            }
+        }
+    }
+
+    if (showDetails && header != null) {
+        ModalBottomSheet(
+            onDismissRequest = { showDetails = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                Header(header, subscribed, tint, onToggle = { confirmSubscription = true }, fullDescription = true)
             }
         }
     }
@@ -209,44 +218,57 @@ fun PodcastScreen(
     }
 }
 
-/** One line per episode: title (dimmed once played), how long ago it came out, and actions. */
+/** One line per episode: title, then age and length, then actions. Progress bar once started. */
 @Composable
 private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: EpisodeActions) {
     val played = ctx.states[ep.id]?.completed == true
     val isCurrent = ctx.player.mediaId == ep.id
+    val progress = listenProgress(ep, ctx)
     Row(
         Modifier
             .fillMaxWidth()
             .clickable { actions.openEpisode(ep) }
-            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            ep.title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = when {
-                isCurrent -> MaterialTheme.colorScheme.primary
-                played -> MaterialTheme.colorScheme.onSurfaceVariant
-                else -> MaterialTheme.colorScheme.onSurface
-            },
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
-        )
-        Text(
-            formatAge(ep.pubDate),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 12.dp),
-        )
+        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+            Text(
+                ep.title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = when {
+                    isCurrent -> MaterialTheme.colorScheme.primary
+                    played -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (progress != null) ListenProgressBar(progress, Modifier.padding(top = 6.dp))
+        }
+        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 12.dp)) {
+            Text(
+                formatAge(ep.pubDate),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            episodeLength(ep, ctx)?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         if (ctx.queueEnabled) QueueButton(ep, ctx, actions)
         DownloadButton(ctx.downloads[ep.id], onDownload = { actions.download(ep) }, onRemove = { actions.removeDownload(ep.id) })
     }
 }
 
 @Composable
-private fun Header(header: PodcastHeader, subscribed: Boolean, tint: Color?, onToggle: () -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
+private fun Header(
+    header: PodcastHeader,
+    subscribed: Boolean,
+    tint: Color?,
+    onToggle: () -> Unit,
+    fullDescription: Boolean = false,
+) {
+    var expanded by remember { mutableStateOf(fullDescription) }
     val description = remember(header.description) { header.description?.stripHtml().orEmpty() }
     val surface = MaterialTheme.colorScheme.surface
     val top = tint?.copy(alpha = 0.35f)?.compositeOver(surface) ?: surface
