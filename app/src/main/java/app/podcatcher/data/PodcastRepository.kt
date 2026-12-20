@@ -2,6 +2,15 @@ package app.podcatcher.data
 
 import app.podcatcher.USER_AGENT
 import app.podcatcher.data.db.EpisodeEntity
+import app.podcatcher.data.db.EpisodeJson
+import app.podcatcher.data.db.EpisodeStateEntity
+import app.podcatcher.data.db.QueueEntity
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import app.podcatcher.data.db.PodcastDao
 import app.podcatcher.data.db.SubscriptionEntity
 import kotlinx.coroutines.Dispatchers
@@ -26,13 +35,87 @@ class PodcastRepository(
 ) {
     private val apple = AppleSearchApi(http)
 
+
     /** True when a Podcast Index key is set; otherwise search uses Apple's directory. */
     val usesPodcastIndex: Boolean get() = api.isConfigured
 
     suspend fun search(term: String): List<FeedDto> =
         if (api.isConfigured) api.search(term) else apple.search(term)
 
+    suspend fun topPodcasts(): List<TopPodcast> = apple.topPodcasts()
+
+    suspend fun lookupFeedUrl(appleId: Long): String? = apple.lookupFeedUrl(appleId)
+
     fun subscriptions(): Flow<List<SubscriptionEntity>> = dao.subscriptions()
+
+    /** Newest episodes across all subscriptions, for the Home feed. */
+    fun latestEpisodes(): Flow<List<EpisodeEntity>> = dao.latestEpisodes(200)
+
+    /** Re-fetches every subscribed feed (a few at a time). */
+    suspend fun refreshAll() = coroutineScope {
+        val gate = Semaphore(4)
+        dao.allSubscriptions().map { sub ->
+            async { gate.withPermit { runCatching { refreshPodcast(sub.feedUrl) } } }
+        }.awaitAll()
+    }
+
+    suspend fun findEpisode(id: String): EpisodeEntity? =
+        dao.episode(id)
+            ?: dao.episodeState(id)?.let { EpisodeJson.decode(it.episodeJson) }
+            ?: dao.queueItem(id)?.let { EpisodeJson.decode(it.episodeJson) }
+
+    // Queue
+    fun queue(): Flow<List<EpisodeEntity>> =
+        dao.queue().map { list -> list.mapNotNull { EpisodeJson.decode(it.episodeJson) } }
+
+    suspend fun addToQueue(episode: EpisodeEntity) =
+        dao.insertQueue(QueueEntity(episode.id, dao.maxQueueOrder() + 1, EpisodeJson.encode(episode)))
+
+    suspend fun removeFromQueue(id: String) = dao.removeFromQueue(id)
+
+    suspend fun moveInQueue(id: String, delta: Int) {
+        val list = dao.queueList()
+        val i = list.indexOfFirst { it.episodeId == id }
+        val j = i + delta
+        if (i < 0 || j !in list.indices) return
+        val a = list[i]; val b = list[j]
+        dao.updateQueue(listOf(a.copy(sortOrder = b.sortOrder), b.copy(sortOrder = a.sortOrder)))
+    }
+
+    suspend fun nextInQueue(): EpisodeEntity? =
+        dao.queueList().firstNotNullOfOrNull { EpisodeJson.decode(it.episodeJson) }
+
+    // Listening progress
+    fun episodeStates(): Flow<Map<String, EpisodeStateEntity>> =
+        dao.episodeStates().map { list -> list.associateBy { it.episodeId } }
+
+    suspend fun resumePosition(id: String): Long {
+        val s = dao.episodeState(id) ?: return 0
+        return if (s.completed) 0 else s.positionMs
+    }
+
+    suspend fun savePlayback(episode: EpisodeEntity, positionMs: Long, durationMs: Long, completed: Boolean) =
+        dao.upsertState(
+            EpisodeStateEntity(
+                episode.id, EpisodeJson.encode(episode), positionMs, durationMs, completed, System.currentTimeMillis(),
+            )
+        )
+
+    suspend fun setPlayed(episode: EpisodeEntity, played: Boolean) {
+        val existing = dao.episodeState(episode.id)
+        val duration = existing?.durationMs?.takeIf { it > 0 } ?: (episode.durationSec * 1000)
+        dao.upsertState(
+            EpisodeStateEntity(
+                episode.id, EpisodeJson.encode(episode),
+                positionMs = if (played) duration else 0,
+                durationMs = duration,
+                completed = played,
+                updatedAt = existing?.updatedAt ?: 0,
+            )
+        )
+    }
+
+    suspend fun clearHistory() = dao.clearHistory()
 
     fun isSubscribed(feedUrl: String): Flow<Boolean> = dao.isSubscribed(feedUrl)
 

@@ -2,17 +2,18 @@ package app.podcatcher.ui
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import app.podcatcher.data.PodcastRepository
 import app.podcatcher.data.db.EpisodeEntity
-import app.podcatcher.playback.PlaybackPositions
 import app.podcatcher.playback.PlaybackService
+import app.podcatcher.playback.PlayerCommands
+import app.podcatcher.playback.toMediaItem
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -32,20 +33,25 @@ data class PlayerUiState(
     val isBuffering: Boolean = false,
     val positionMs: Long = 0,
     val durationMs: Long = 0,
+    val speed: Float = 1f,
+    val skipSilence: Boolean = false,
+    val sleepEndsAt: Long = 0,
+    val sleepEndOfEpisode: Boolean = false,
 )
 
 /** UI-side handle on PlaybackService via a MediaController. */
-class PlayerController(context: Context) {
+class PlayerController(context: Context, private val repo: PodcastRepository) {
     private val appContext = context.applicationContext
     private val scope = MainScope()
-    private val positions = PlaybackPositions(appContext)
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     private var controller: MediaController? = null
     private val future: ListenableFuture<MediaController> = MediaController.Builder(
         appContext, SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java)),
-    ).buildAsync()
+    ).setListener(object : MediaController.Listener {
+        override fun onExtrasChanged(controller: MediaController, extras: Bundle) = refresh()
+    }).buildAsync()
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = refresh()
@@ -63,7 +69,8 @@ class PlayerController(context: Context) {
         scope.launch {
             while (isActive) {
                 delay(500)
-                if (controller?.isPlaying == true) refresh()
+                val c = controller
+                if (c?.isPlaying == true || _state.value.sleepEndsAt > 0) refresh()
             }
         }
     }
@@ -71,6 +78,7 @@ class PlayerController(context: Context) {
     private fun refresh() {
         val c = controller ?: return
         val md = c.mediaMetadata
+        val extras = c.sessionExtras
         _state.value = PlayerUiState(
             mediaId = c.currentMediaItem?.mediaId,
             title = md.title?.toString(),
@@ -80,6 +88,10 @@ class PlayerController(context: Context) {
             isBuffering = c.playbackState == Player.STATE_BUFFERING,
             positionMs = c.currentPosition.coerceAtLeast(0),
             durationMs = c.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0,
+            speed = c.playbackParameters.speed,
+            skipSilence = extras.getBoolean(PlayerCommands.EXTRA_SKIP_SILENCE),
+            sleepEndsAt = extras.getLong(PlayerCommands.EXTRA_SLEEP_ENDS_AT),
+            sleepEndOfEpisode = extras.getBoolean(PlayerCommands.EXTRA_SLEEP_END_OF_EPISODE),
         )
     }
 
@@ -91,9 +103,11 @@ class PlayerController(context: Context) {
             c.play()
             return
         }
-        c.setMediaItem(episode.toMediaItem(), positions.get(episode.id))
-        c.prepare()
-        c.play()
+        scope.launch {
+            c.setMediaItem(episode.toMediaItem(), repo.resumePosition(episode.id))
+            c.prepare()
+            c.play()
+        }
     }
 
     fun togglePlayPause() {
@@ -107,22 +121,23 @@ class PlayerController(context: Context) {
     fun seekTo(ms: Long) { controller?.seekTo(ms); refresh() }
     fun seekBack() { controller?.seekBack(); refresh() }
     fun seekForward() { controller?.seekForward(); refresh() }
+    fun setSpeed(speed: Float) { controller?.setPlaybackSpeed(speed) }
+
+    fun setSkipSilence(enabled: Boolean) = send(PlayerCommands.SKIP_SILENCE) {
+        putBoolean(PlayerCommands.ARG_ENABLED, enabled)
+    }
+
+    /** minutes > 0: timer; -1: end of episode; 0: off. */
+    fun setSleepTimer(minutes: Int) = send(PlayerCommands.SLEEP_TIMER) {
+        putInt(PlayerCommands.ARG_MINUTES, minutes)
+    }
+
+    private fun send(action: String, args: Bundle.() -> Unit) {
+        controller?.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), Bundle().apply(args))
+    }
 
     fun release() {
         scope.cancel()
         MediaController.releaseFuture(future)
     }
 }
-
-private fun EpisodeEntity.toMediaItem(): MediaItem = MediaItem.Builder()
-    .setMediaId(id)
-    .setUri(audioUrl)
-    .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(audioUrl.toUri()).build())
-    .setMediaMetadata(
-        MediaMetadata.Builder()
-            .setTitle(title)
-            .setArtist(podcastTitle)
-            .setArtworkUri(imageUrl?.toUri())
-            .build()
-    )
-    .build()

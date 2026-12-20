@@ -5,9 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -15,6 +15,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,39 +32,61 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.podcatcher.AppContainer
-import app.podcatcher.ui.screens.DownloadsScreen
-import app.podcatcher.ui.screens.LibraryScreen
+import app.podcatcher.data.db.EpisodeEntity
+import app.podcatcher.ui.screens.ActivityScreen
+import app.podcatcher.ui.screens.EpisodeScreen
+import app.podcatcher.ui.screens.ExploreScreen
+import app.podcatcher.ui.screens.HomeScreen
 import app.podcatcher.ui.screens.MiniPlayer
 import app.podcatcher.ui.screens.NowPlayingSheet
 import app.podcatcher.ui.screens.PodcastScreen
-import app.podcatcher.ui.screens.SearchScreen
 import app.podcatcher.ui.screens.SettingsScreen
+import app.podcatcher.ui.screens.SubscriptionsScreen
+import kotlinx.coroutines.launch
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
 private val tabs = listOf(
-    Tab("library", "Library", Icons.Filled.LibraryMusic),
-    Tab("search", "Search", Icons.Filled.Search),
-    Tab("downloads", "Downloads", Icons.Filled.Download),
+    Tab("home", "Home", Icons.Filled.Home),
+    Tab("explore", "Explore", Icons.Filled.Explore),
+    Tab("activity", "Activity", Icons.AutoMirrored.Filled.QueueMusic),
 )
 
 @Composable
 fun AppRoot(container: AppContainer, player: PlayerController) {
+    val repo = container.repository
+    val scope = container.appScope
     val nav = rememberNavController()
     val playerState by player.state.collectAsStateWithLifecycle()
     val downloads by container.downloads.items.collectAsStateWithLifecycle()
+    val statesFlow = remember(repo) { repo.episodeStates() }
+    val states by statesFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val queueFlow = remember(repo) { repo.queue() }
+    val queue by queueFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val backStack by nav.currentBackStackEntryAsState()
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    // Episodes the user tapped, so the episode page opens instantly.
+    val openedEpisodes = remember { mutableStateMapOf<String, EpisodeEntity>() }
 
+    val ctx = EpisodeContext(playerState, downloads, states, remember(queue) { queue.map { it.id }.toSet() })
+
+    val openPodcast: (String) -> Unit = { url -> nav.navigate("podcast/${Uri.encode(url)}") }
     val actions = remember(player, container) {
         EpisodeActions(
             play = player::play,
             togglePlayPause = player::togglePlayPause,
             download = container.downloads::download,
             removeDownload = container.downloads::remove,
+            addToQueue = { ep -> scope.launch { repo.addToQueue(ep) } },
+            removeFromQueue = { id -> scope.launch { repo.removeFromQueue(id) } },
+            setPlayed = { ep, played -> scope.launch { repo.setPlayed(ep, played) } },
+            openEpisode = { ep ->
+                openedEpisodes[ep.id] = ep
+                nav.navigate("episode/${Uri.encode(ep.id)}")
+            },
+            openPodcast = openPodcast,
         )
     }
-    val openPodcast: (String) -> Unit = { url -> nav.navigate("podcast/${Uri.encode(url)}") }
 
     Scaffold(
         bottomBar = {
@@ -92,21 +115,40 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     ) { padding ->
         NavHost(
             navController = nav,
-            startDestination = "library",
+            startDestination = "home",
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
         ) {
-            composable("library") { LibraryScreen(container.repository, openPodcast) }
-            composable("search") {
-                SearchScreen(container.repository, openPodcast, onOpenSettings = { nav.navigate("settings") })
+            composable("home") {
+                HomeScreen(
+                    repo, ctx, actions,
+                    onOpenSubscriptions = { nav.navigate("subscriptions") },
+                    onExplore = { nav.navigate("explore") { launchSingleTop = true } },
+                    onOpenSettings = { nav.navigate("settings") },
+                )
             }
+            composable("explore") { ExploreScreen(repo, openPodcast) }
+            composable("activity") {
+                ActivityScreen(
+                    queue, ctx, actions,
+                    onMoveInQueue = { id, delta -> scope.launch { repo.moveInQueue(id, delta) } },
+                    onClearHistory = { scope.launch { repo.clearHistory() } },
+                )
+            }
+            composable("subscriptions") { SubscriptionsScreen(repo, openPodcast, onBack = { nav.popBackStack() }) }
             composable("settings") { SettingsScreen(container.credentials, onBack = { nav.popBackStack() }) }
-            composable("downloads") { DownloadsScreen(downloads, playerState, actions) }
             composable(
                 "podcast/{feedUrl}",
                 arguments = listOf(navArgument("feedUrl") { type = NavType.StringType }),
             ) { entry ->
                 val feedUrl = entry.arguments?.getString("feedUrl").orEmpty()
-                PodcastScreen(feedUrl, container.repository, downloads, playerState, actions, onBack = { nav.popBackStack() })
+                PodcastScreen(feedUrl, repo, ctx, actions, onBack = { nav.popBackStack() })
+            }
+            composable(
+                "episode/{id}",
+                arguments = listOf(navArgument("id") { type = NavType.StringType }),
+            ) { entry ->
+                val id = entry.arguments?.getString("id").orEmpty()
+                EpisodeScreen(id, openedEpisodes[id], repo, ctx, actions, onBack = { nav.popBackStack() })
             }
         }
     }

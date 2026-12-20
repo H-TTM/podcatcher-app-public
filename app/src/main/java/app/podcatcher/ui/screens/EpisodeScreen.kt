@@ -1,0 +1,119 @@
+package app.podcatcher.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.fromHtml
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import app.podcatcher.data.PodcastRepository
+import app.podcatcher.data.db.EpisodeEntity
+import app.podcatcher.ui.Artwork
+import app.podcatcher.ui.EpisodeActionIcons
+import app.podcatcher.ui.EpisodeActions
+import app.podcatcher.ui.EpisodeContext
+import app.podcatcher.ui.PlayPill
+import app.podcatcher.ui.formatDate
+
+/** Full episode page with show notes (links are tappable). */
+@Composable
+fun EpisodeScreen(
+    episodeId: String,
+    known: EpisodeEntity?,
+    repo: PodcastRepository,
+    ctx: EpisodeContext,
+    actions: EpisodeActions,
+    onBack: () -> Unit,
+) {
+    var episode by remember(episodeId) { mutableStateOf(known ?: ctx.downloads[episodeId]?.episode) }
+    var missing by remember(episodeId) { mutableStateOf(false) }
+    LaunchedEffect(episodeId) {
+        if (episode == null) {
+            episode = repo.findEpisode(episodeId)
+            missing = episode == null
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = {},
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+        )
+        val ep = episode
+        if (ep == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (missing) Text("Episode not found") else CircularProgressIndicator()
+            }
+            return@Column
+        }
+        val linkColor = MaterialTheme.colorScheme.primary
+        val notes = remember(ep.description, linkColor) {
+            ep.description?.let {
+                AnnotatedString.fromHtml(
+                    it,
+                    linkStyles = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
+                )
+            }
+        }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { actions.openPodcast(ep.feedUrl) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Artwork(ep.imageUrl, 64.dp)
+                Column(Modifier.padding(start = 16.dp)) {
+                    Text(ep.podcastTitle, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    formatDate(ep.pubDate)?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Text(
+                ep.title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                PlayPill(ep, ctx.states[ep.id], ctx.player, actions)
+                Spacer(Modifier.weight(1f))
+                EpisodeActionIcons(ep, ctx, actions, showGoToPodcast = true)
+            }
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            if (notes != null) {
+                Text(notes, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 16.dp))
+            }
+        }
+    }
+}

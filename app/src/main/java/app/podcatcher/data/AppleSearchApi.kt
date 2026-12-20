@@ -9,6 +9,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.util.Locale
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+data class TopPodcast(val appleId: Long, val name: String, val artist: String, val artworkUrl: String?)
 
 @Serializable
 private data class AppleResponse(val results: List<AppleResult> = emptyList())
@@ -50,4 +59,55 @@ class AppleSearchApi(private val client: OkHttpClient) {
                 }
         }
     }
+
+    /** Top podcasts chart for the phone's country. Tries Apple's current chart feed, then the older one. */
+    suspend fun topPodcasts(): List<TopPodcast> = withContext(Dispatchers.IO) {
+        val cc = Locale.getDefault().country.lowercase(Locale.US).ifBlank { "us" }
+        runCatching { modernChart(cc) }.getOrNull()?.takeIf { it.isNotEmpty() }
+            ?: legacyChart(cc)
+    }
+
+    /** Resolves an Apple podcast id to its RSS feed URL. */
+    suspend fun lookupFeedUrl(appleId: Long): String? = withContext(Dispatchers.IO) {
+        val root = getJson("https://itunes.apple.com/lookup?id=$appleId&entity=podcast")
+        root.jsonObject["results"]?.jsonArray?.firstNotNullOfOrNull { it.str("feedUrl") }
+    }
+
+    private fun modernChart(cc: String): List<TopPodcast> {
+        val root = getJson("https://rss.applemarketingtools.com/api/v2/$cc/podcasts/top/50/podcasts.json")
+        val results = root.jsonObject["feed"]?.jsonObject?.get("results")?.jsonArray ?: return emptyList()
+        return results.mapNotNull { r ->
+            val id = r.str("id")?.toLongOrNull() ?: return@mapNotNull null
+            TopPodcast(id, r.str("name").orEmpty(), r.str("artistName").orEmpty(), r.str("artworkUrl100")?.bigArtwork())
+        }
+    }
+
+    private fun legacyChart(cc: String): List<TopPodcast> {
+        val root = getJson("https://itunes.apple.com/$cc/rss/toppodcasts/limit=50/json")
+        val entries = root.jsonObject["feed"]?.jsonObject?.get("entry")?.jsonArray ?: return emptyList()
+        return entries.mapNotNull { e ->
+            val o = e.jsonObject
+            val id = o["id"]?.jsonObject?.get("attributes")?.str("im:id")?.toLongOrNull() ?: return@mapNotNull null
+            val images = o["im:image"] as? JsonArray
+            TopPodcast(
+                id,
+                o["im:name"]?.str("label").orEmpty(),
+                o["im:artist"]?.str("label").orEmpty(),
+                images?.lastOrNull()?.str("label")?.bigArtwork(),
+            )
+        }
+    }
+
+    private fun getJson(url: String): JsonElement {
+        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+        client.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            return json.parseToJsonElement(resp.body!!.string())
+        }
+    }
+
+    private fun JsonElement.str(key: String): String? =
+        ((this as? JsonObject)?.get(key))?.let { runCatching { it.jsonPrimitive.content }.getOrNull() }
+
+    private fun String.bigArtwork() = replace(Regex("""/\d+x\d+(bb)?\."""), "/600x600bb.")
 }

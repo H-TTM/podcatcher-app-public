@@ -2,10 +2,8 @@ package app.podcatcher.ui.screens
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -38,11 +36,21 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.podcatcher.data.PodcastHeader
 import app.podcatcher.data.PodcastRepository
 import app.podcatcher.data.db.EpisodeEntity
-import app.podcatcher.playback.DownloadItem
 import app.podcatcher.ui.Artwork
 import app.podcatcher.ui.EpisodeActions
-import app.podcatcher.ui.EpisodeRow
-import app.podcatcher.ui.PlayerUiState
+import app.podcatcher.ui.EpisodeCard
+import app.podcatcher.ui.EpisodeContext
+import app.podcatcher.ui.rememberArtworkColor
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import app.podcatcher.ui.stripHtml
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
@@ -91,25 +99,27 @@ class PodcastViewModel(private val feedUrl: String, private val repo: PodcastRep
 fun PodcastScreen(
     feedUrl: String,
     repo: PodcastRepository,
-    downloads: Map<String, DownloadItem>,
-    player: PlayerUiState,
+    ctx: EpisodeContext,
     actions: EpisodeActions,
     onBack: () -> Unit,
 ) {
     val vm = viewModel(key = feedUrl) { PodcastViewModel(feedUrl, repo) }
     val subscribed by vm.isSubscribed.collectAsStateWithLifecycle()
     val header = vm.header
+    val tint = rememberArtworkColor(header?.imageUrl)
+    val surface = MaterialTheme.colorScheme.surface
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text(header?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            navigationIcon = {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            },
+            title = {},
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = tint?.copy(alpha = 0.35f)?.compositeOver(surface) ?: surface,
+            ),
         )
         LazyColumn(Modifier.fillMaxSize()) {
             if (header != null) {
-                item { Header(header, subscribed, vm::toggleSubscription) }
+                item { Header(header, subscribed, tint, vm::toggleSubscription) }
             }
             if (vm.loading && vm.episodes.isEmpty()) {
                 item {
@@ -126,8 +136,17 @@ fun PodcastScreen(
                     }
                 }
             }
+            if (vm.episodes.isNotEmpty()) {
+                item {
+                    Text(
+                        "${vm.episodes.size} episodes",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+                    )
+                }
+            }
             items(vm.episodes, key = { it.id }) { ep ->
-                EpisodeRow(ep, downloads[ep.id], player, actions)
+                EpisodeCard(ep, ctx, actions)
                 HorizontalDivider()
             }
         }
@@ -135,22 +154,45 @@ fun PodcastScreen(
 }
 
 @Composable
-private fun Header(header: PodcastHeader, subscribed: Boolean, onToggle: () -> Unit) {
+private fun Header(header: PodcastHeader, subscribed: Boolean, tint: Color?, onToggle: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val description = remember(header.description) { header.description?.stripHtml().orEmpty() }
-    Column(Modifier.padding(16.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Artwork(header.imageUrl, 120.dp)
-            Column(Modifier.weight(1f)) {
-                Text(header.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                header.author?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (subscribed) {
-                    OutlinedButton(onClick = onToggle, modifier = Modifier.padding(top = 8.dp)) { Text("Subscribed") }
-                } else {
-                    Button(onClick = onToggle, modifier = Modifier.padding(top = 8.dp)) { Text("Subscribe") }
-                }
+    val surface = MaterialTheme.colorScheme.surface
+    val top = tint?.copy(alpha = 0.35f)?.compositeOver(surface) ?: surface
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(top, surface)))
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Artwork(header.imageUrl, 168.dp, corner = 16.dp)
+        Text(
+            header.title,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 16.dp),
+        )
+        header.author?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        if (subscribed) {
+            OutlinedButton(onClick = onToggle, modifier = Modifier.padding(top = 16.dp)) {
+                Icon(Icons.Filled.Check, null, Modifier.size(18.dp))
+                Text("Subscribed", modifier = Modifier.padding(start = 8.dp))
+            }
+        } else {
+            Button(onClick = onToggle, modifier = Modifier.padding(top = 16.dp)) {
+                Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
+                Text("Subscribe", modifier = Modifier.padding(start = 8.dp))
             }
         }
         if (description.isNotEmpty()) {
@@ -160,7 +202,7 @@ private fun Header(header: PodcastHeader, subscribed: Boolean, onToggle: () -> U
                 maxLines = if (expanded) Int.MAX_VALUE else 3,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .padding(top = 12.dp)
+                    .padding(top = 16.dp)
                     .animateContentSize()
                     .clickable { expanded = !expanded },
             )

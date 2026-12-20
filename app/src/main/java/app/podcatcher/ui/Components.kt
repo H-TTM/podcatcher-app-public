@@ -1,25 +1,43 @@
 package app.podcatcher.ui
 
+import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.PauseCircle
-import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,74 +45,232 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
+import androidx.palette.graphics.Palette
 import app.podcatcher.data.db.EpisodeEntity
+import app.podcatcher.data.db.EpisodeStateEntity
 import app.podcatcher.playback.DownloadItem
 import app.podcatcher.playback.DownloadStatus
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/** Everything an episode row needs to know about the app's state. */
+data class EpisodeContext(
+    val player: PlayerUiState,
+    val downloads: Map<String, DownloadItem>,
+    val states: Map<String, EpisodeStateEntity>,
+    val queuedIds: Set<String>,
+)
 
 class EpisodeActions(
     val play: (EpisodeEntity) -> Unit,
     val togglePlayPause: () -> Unit,
     val download: (EpisodeEntity) -> Unit,
     val removeDownload: (String) -> Unit,
+    val addToQueue: (EpisodeEntity) -> Unit,
+    val removeFromQueue: (String) -> Unit,
+    val setPlayed: (EpisodeEntity, Boolean) -> Unit,
+    val openEpisode: (EpisodeEntity) -> Unit,
+    val openPodcast: (String) -> Unit,
 )
 
 @Composable
-fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier) {
+fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, corner: Dp = 8.dp) {
     AsyncImage(
         model = url,
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(corner))
             .background(MaterialTheme.colorScheme.surfaceVariant),
     )
 }
 
+private val artworkColors = ConcurrentHashMap<String, Color>()
+
+/** Vibrant colour picked from a podcast's artwork, used to tint headers and the player. */
 @Composable
-fun EpisodeRow(
+fun rememberArtworkColor(url: String?): Color? {
+    val context = LocalContext.current
+    var color by remember(url) { mutableStateOf(url?.let { artworkColors[it] }) }
+    LaunchedEffect(url) {
+        if (url == null || color != null) return@LaunchedEffect
+        val result = context.imageLoader.execute(
+            ImageRequest.Builder(context).data(url).allowHardware(false).size(128).build()
+        )
+        val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@LaunchedEffect
+        val palette = withContext(Dispatchers.Default) { Palette.from(bitmap).generate() }
+        val swatch = palette.vibrantSwatch ?: palette.dominantSwatch ?: return@LaunchedEffect
+        Color(swatch.rgb).also { artworkColors[url] = it; color = it }
+    }
+    return color
+}
+
+/**
+ * Episode card: date, title, two lines of show notes, then a play pill showing time left,
+ * plus queue, download and overflow actions.
+ */
+@Composable
+fun EpisodeCard(
     episode: EpisodeEntity,
-    download: DownloadItem?,
-    player: PlayerUiState,
+    ctx: EpisodeContext,
     actions: EpisodeActions,
     showPodcast: Boolean = false,
+    extraMenuItems: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
+    val state = ctx.states[episode.id]
+    val snippet = remember(episode.description) { episode.description?.stripHtml()?.take(300).orEmpty() }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable { actions.openEpisode(episode) }
+            .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 4.dp)
+    ) {
+        if (showPodcast) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 12.dp)) {
+                Artwork(episode.imageUrl, 40.dp)
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text(episode.podcastTitle, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    formatDate(episode.pubDate)?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        } else {
+            formatDate(episode.pubDate)?.let {
+                Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Text(
+            episode.title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 8.dp, end = 12.dp),
+        )
+        if (snippet.isNotEmpty()) {
+            Text(
+                snippet,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp, end = 12.dp),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+            PlayPill(episode, state, ctx.player, actions)
+            Spacer(Modifier.weight(1f))
+            EpisodeActionIcons(episode, ctx, actions, showPodcast, extraMenuItems)
+        }
+    }
+}
+
+/** Queue, download and overflow buttons for an episode. */
+@Composable
+fun EpisodeActionIcons(
+    episode: EpisodeEntity,
+    ctx: EpisodeContext,
+    actions: EpisodeActions,
+    showGoToPodcast: Boolean,
+    extraMenuItems: List<Pair<String, () -> Unit>> = emptyList(),
+) {
+    val queued = episode.id in ctx.queuedIds
+    val completed = ctx.states[episode.id]?.completed == true
+    IconButton(onClick = { if (queued) actions.removeFromQueue(episode.id) else actions.addToQueue(episode) }) {
+        if (queued) Icon(Icons.AutoMirrored.Filled.PlaylistAddCheck, "Remove from queue", tint = MaterialTheme.colorScheme.primary)
+        else Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to queue")
+    }
+    DownloadButton(ctx.downloads[episode.id], onDownload = { actions.download(episode) }, onRemove = { actions.removeDownload(episode.id) })
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More options") }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            extraMenuItems.forEach { (label, action) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; action() })
+            }
+            DropdownMenuItem(
+                text = { Text(if (completed) "Mark as unplayed" else "Mark as played") },
+                onClick = { menu = false; actions.setPlayed(episode, !completed) },
+            )
+            if (showGoToPodcast) {
+                DropdownMenuItem(text = { Text("Go to podcast") }, onClick = { menu = false; actions.openPodcast(episode.feedUrl) })
+            }
+        }
+    }
+}
+
+/** Rounded play button that shows duration, time left, or "Played". */
+@Composable
+fun PlayPill(episode: EpisodeEntity, state: EpisodeStateEntity?, player: PlayerUiState, actions: EpisodeActions) {
     val isCurrent = player.mediaId == episode.id
-    ListItem(
-        overlineContent = if (showPodcast) {
-            { Text(episode.podcastTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        } else null,
-        headlineContent = { Text(episode.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent = {
-            val meta = listOfNotNull(formatDate(episode.pubDate), formatDuration(episode.durationSec)).joinToString(" · ")
-            if (meta.isNotEmpty()) Text(meta)
-        },
-        leadingContent = {
-            IconButton(onClick = { if (isCurrent) actions.togglePlayPause() else actions.play(episode) }) {
-                Icon(
-                    if (isCurrent && player.isPlaying) Icons.Filled.PauseCircle else Icons.Filled.PlayCircle,
-                    contentDescription = if (isCurrent && player.isPlaying) "Pause" else "Play",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(40.dp),
+    val playing = isCurrent && player.isPlaying
+    val durationMs = when {
+        isCurrent && player.durationMs > 0 -> player.durationMs
+        state != null && state.durationMs > 0 -> state.durationMs
+        else -> episode.durationSec * 1000
+    }
+    val positionMs = if (isCurrent) player.positionMs else state?.positionMs ?: 0
+    val completed = state?.completed == true && !isCurrent
+    val inProgress = !completed && positionMs > 0 && durationMs > 0
+    val label = when {
+        completed -> "Played"
+        inProgress -> "${formatMinutes(durationMs - positionMs)} left"
+        durationMs > 0 -> formatMinutes(durationMs)
+        else -> "Play"
+    }
+    val containerColor = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
+    val contentColor = if (isCurrent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer
+
+    Surface(
+        onClick = { if (isCurrent) actions.togglePlayPause() else actions.play(episode) },
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Row(Modifier.padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                when {
+                    playing -> Icons.Filled.Pause
+                    completed -> Icons.Filled.Check
+                    else -> Icons.Filled.PlayArrow
+                },
+                contentDescription = if (playing) "Pause" else "Play",
+                modifier = Modifier.size(20.dp),
+            )
+            if (inProgress) {
+                LinearProgressIndicator(
+                    progress = { (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) },
+                    color = contentColor,
+                    trackColor = contentColor.copy(alpha = 0.3f),
+                    drawStopIndicator = {},
+                    modifier = Modifier.padding(start = 8.dp).width(28.dp).height(3.dp),
                 )
             }
-        },
-        trailingContent = {
-            DownloadButton(download, onDownload = { actions.download(episode) }, onRemove = { actions.removeDownload(episode.id) })
-        },
-    )
+            Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
+        }
+    }
 }
 
 @Composable
-private fun DownloadButton(item: DownloadItem?, onDownload: () -> Unit, onRemove: () -> Unit) {
+fun DownloadButton(item: DownloadItem?, onDownload: () -> Unit, onRemove: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     when (item?.status) {
         null -> IconButton(onClick = onDownload) { Icon(Icons.Filled.Download, "Download") }
@@ -107,9 +283,9 @@ private fun DownloadButton(item: DownloadItem?, onDownload: () -> Unit, onRemove
         DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> IconButton(onClick = onRemove) {
             Box(contentAlignment = Alignment.Center) {
                 if (item.percent > 0f) {
-                    CircularProgressIndicator(progress = { item.percent / 100f }, modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                    CircularProgressIndicator(progress = { item.percent / 100f }, modifier = Modifier.size(26.dp), strokeWidth = 3.dp)
                 } else {
-                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 3.dp)
                 }
                 Icon(Icons.Filled.Close, "Cancel download", modifier = Modifier.size(14.dp))
             }
@@ -126,14 +302,26 @@ private fun DownloadButton(item: DownloadItem?, onDownload: () -> Unit, onRemove
     }
 }
 
-fun formatDate(epochMs: Long): String? =
-    if (epochMs <= 0) null else DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(epochMs))
+fun formatDate(epochMs: Long): String? {
+    if (epochMs <= 0) return null
+    val ageDays = TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis() - epochMs)
+    return when {
+        ageDays < 1 -> "Today"
+        ageDays < 2 -> "Yesterday"
+        ageDays < 7 -> "$ageDays days ago"
+        else -> DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(epochMs))
+    }
+}
 
-fun formatDuration(seconds: Long): String? {
-    if (seconds <= 0) return null
-    val h = seconds / 3600
-    val m = (seconds % 3600) / 60
-    return if (h > 0) "${h}h ${m}m" else "${m}m"
+fun formatMinutes(ms: Long): String {
+    val totalMin = ((ms + 59_999) / 60_000).coerceAtLeast(1)
+    val h = totalMin / 60
+    val m = totalMin % 60
+    return when {
+        h > 0 && m > 0 -> "$h hr $m min"
+        h > 0 -> "$h hr"
+        else -> "$m min"
+    }
 }
 
 fun formatClock(ms: Long): String {
@@ -145,4 +333,4 @@ fun formatClock(ms: Long): String {
 }
 
 fun String.stripHtml(): String =
-    HtmlCompat.fromHtml(this, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+    HtmlCompat.fromHtml(this, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().replace(Regex("\\s+"), " ").trim()

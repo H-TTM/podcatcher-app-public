@@ -1,13 +1,16 @@
 package app.podcatcher.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -15,55 +18,77 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import app.podcatcher.appContainer
 import app.podcatcher.ui.MainActivity
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.launch
 
 const val SEEK_BACK_MS = 10_000L
 const val SEEK_FORWARD_MS = 30_000L
 
 /**
- * Hosts the ExoPlayer in a foreground service. The MediaSession gives us the media notification,
- * lock-screen / Bluetooth / Android Auto-style controls and audio focus handling for free.
+ * Hosts the ExoPlayer in a foreground service. The MediaSession provides the media notification,
+ * lock-screen and headset controls. Also owns the queue auto-advance, listening progress,
+ * playback speed, trim silence and the sleep timer, so they keep working with the app closed.
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
-    private lateinit var positions: PlaybackPositions
+    private lateinit var player: ExoPlayer
+    private val repo get() = appContainer.repository
+    private val scope get() = appContainer.appScope
+    private val prefs by lazy { getSharedPreferences("playback_settings", Context.MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
+
+    private var sleepEndsAt = 0L
+    private var sleepAtEndOfEpisode = false
+    private val sleepRunnable = Runnable {
+        player.pause()
+        setSleepTimer(0)
+    }
     private val saveTick = object : Runnable {
         override fun run() {
-            savePosition()
+            saveProgress()
             handler.postDelayed(this, 5_000)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
-        positions = PlaybackPositions(this)
 
-        val player = ExoPlayer.Builder(this)
+        player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(appContainer.media.playbackDataSourceFactory))
             .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
-                    .build(),
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(),
                 /* handleAudioFocus = */ true,
             )
-            .setHandleAudioBecomingNoisy(true) // pause when headphones are unplugged
+            .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekBackIncrementMs(SEEK_BACK_MS)
             .setSeekForwardIncrementMs(SEEK_FORWARD_MS)
             .build()
+        player.playbackParameters = PlaybackParameters(prefs.getFloat("speed", 1f))
+        player.skipSilenceEnabled = prefs.getBoolean("skip_silence", false)
 
         player.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) = savePosition()
+            override fun onIsPlayingChanged(isPlaying: Boolean) = saveProgress()
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // Whatever starts playing leaves the "Up next" queue.
+                mediaItem?.mediaId?.let { id -> scope.launch { repo.removeFromQueue(id) } }
+            }
+
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED) player.currentMediaItem?.mediaId?.let(positions::clear)
+                if (state == Player.STATE_ENDED) onEpisodeEnded()
+            }
+
+            override fun onPlaybackParametersChanged(params: PlaybackParameters) {
+                prefs.edit().putFloat("speed", params.speed).apply()
             }
         })
 
@@ -71,7 +96,6 @@ class PlaybackService : MediaSessionService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-
         val skipBack = CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
             .setDisplayName("Back 10 seconds")
             .setPlayerCommand(Player.COMMAND_SEEK_BACK)
@@ -88,37 +112,102 @@ class PlaybackService : MediaSessionService() {
             .setCallback(SessionCallback())
             .setMediaButtonPreferences(ImmutableList.of(skipBack, skipForward))
             .build()
-
+        publishExtras()
         handler.post(saveTick)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = session?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+        if (!player.playWhenReady || player.mediaItemCount == 0) stopSelf()
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(saveTick)
-        savePosition()
-        session?.run {
-            player.release()
-            release()
-        }
+        handler.removeCallbacks(sleepRunnable)
+        saveProgress()
+        session?.release()
         session = null
+        player.release()
         super.onDestroy()
     }
 
-    private fun savePosition() {
-        val player = session?.player ?: return
-        val id = player.currentMediaItem?.mediaId ?: return
-        if (player.playbackState != Player.STATE_ENDED && player.currentPosition > 0) {
-            positions.save(id, player.currentPosition)
+    private fun onEpisodeEnded() {
+        val ended = player.currentMediaItem?.episode()
+        val duration = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+        val stopHere = sleepAtEndOfEpisode
+        if (stopHere) setSleepTimer(0)
+        scope.launch {
+            if (ended != null) repo.savePlayback(ended, duration, duration, completed = true)
+            if (stopHere) return@launch
+            val next = repo.nextInQueue() ?: return@launch
+            player.setMediaItem(next.toMediaItem(), repo.resumePosition(next.id))
+            player.prepare()
+            player.play()
         }
     }
 
-    private class SessionCallback : MediaSession.Callback {
+    private fun saveProgress() {
+        val episode = player.currentMediaItem?.episode() ?: return
+        if (player.playbackState == Player.STATE_ENDED) return
+        val position = player.currentPosition
+        if (position <= 0) return
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: (episode.durationSec * 1000)
+        scope.launch { repo.savePlayback(episode, position, duration, completed = false) }
+    }
+
+    private fun setSleepTimer(minutes: Int) {
+        handler.removeCallbacks(sleepRunnable)
+        sleepAtEndOfEpisode = minutes == -1
+        sleepEndsAt = 0
+        if (minutes > 0) {
+            val ms = minutes * 60_000L
+            sleepEndsAt = System.currentTimeMillis() + ms
+            handler.postDelayed(sleepRunnable, ms)
+        }
+        publishExtras()
+    }
+
+    private fun publishExtras() {
+        session?.setSessionExtras(Bundle().apply {
+            putLong(PlayerCommands.EXTRA_SLEEP_ENDS_AT, sleepEndsAt)
+            putBoolean(PlayerCommands.EXTRA_SLEEP_END_OF_EPISODE, sleepAtEndOfEpisode)
+            putBoolean(PlayerCommands.EXTRA_SKIP_SILENCE, player.skipSilenceEnabled)
+        })
+    }
+
+    private inner class SessionCallback : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                .add(SessionCommand(PlayerCommands.SLEEP_TIMER, Bundle.EMPTY))
+                .add(SessionCommand(PlayerCommands.SKIP_SILENCE, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(commands)
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                PlayerCommands.SLEEP_TIMER -> setSleepTimer(args.getInt(PlayerCommands.ARG_MINUTES))
+                PlayerCommands.SKIP_SILENCE -> {
+                    val enabled = args.getBoolean(PlayerCommands.ARG_ENABLED)
+                    player.skipSilenceEnabled = enabled
+                    prefs.edit().putBoolean("skip_silence", enabled).apply()
+                    publishExtras()
+                }
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
         // Controllers don't always pass the playback URI across; restore it from requestMetadata.
         override fun onAddMediaItems(
             mediaSession: MediaSession,

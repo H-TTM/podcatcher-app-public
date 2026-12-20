@@ -7,6 +7,9 @@ import app.podcatcher.data.ApiCredentials
 import app.podcatcher.data.PodcastIndexApi
 import app.podcatcher.data.PodcastRepository
 import app.podcatcher.data.db.AppDatabase
+import app.podcatcher.data.db.MIGRATION_1_2
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.MainScope
 import app.podcatcher.playback.DownloadTracker
 import app.podcatcher.playback.MediaComponents
 import okhttp3.OkHttpClient
@@ -26,12 +29,17 @@ class PodcastApp : Application() {
 
 /** Hand-rolled dependency container; one per process. */
 class AppContainer(private val app: Application) {
+    /** Outlives screens and services; for fire-and-forget writes. */
+    val appScope: CoroutineScope = MainScope()
+
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    private val db = Room.databaseBuilder(app, AppDatabase::class.java, "podcasts.db").build()
+    private val db = Room.databaseBuilder(app, AppDatabase::class.java, "podcasts.db")
+        .addMigrations(MIGRATION_1_2)
+        .build()
 
     val credentials = ApiCredentials(app)
     private val api = PodcastIndexApi(http, credentials)

@@ -29,3 +29,28 @@ data class EpisodeEntity(
     val description: String?,
     val imageUrl: String?,
 )
+
+/** "Up next" queue. The episode is stored as JSON so the queue works for any podcast, subscribed or not. */
+@Entity(tableName = "queue")
+data class QueueEntity(
+    @PrimaryKey val episodeId: String,
+    val sortOrder: Long,
+    val episodeJson: String,
+)
+
+/** Listening progress per episode; rows with updatedAt > 0 form the History list. */
+@Entity(tableName = "episode_state")
+data class EpisodeStateEntity(
+    @PrimaryKey val episodeId: String,
+    val episodeJson: String,
+    val positionMs: Long,
+    val durationMs: Long,
+    val completed: Boolean,
+    val updatedAt: Long,
+)
+
+object EpisodeJson {
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    fun encode(e: EpisodeEntity): String = json.encodeToString(EpisodeEntity.serializer(), e)
+    fun decode(s: String): EpisodeEntity? = runCatching { json.decodeFromString(EpisodeEntity.serializer(), s) }.getOrNull()
+}
