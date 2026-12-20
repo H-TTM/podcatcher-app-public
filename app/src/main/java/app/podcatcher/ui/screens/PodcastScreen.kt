@@ -48,7 +48,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import app.podcatcher.ui.ListenProgressBar
 import app.podcatcher.ui.episodeLength
 import app.podcatcher.ui.listenProgress
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
@@ -130,26 +129,17 @@ fun PodcastScreen(
         TopAppBar(
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             title = {
-                // Tap the artwork or name to show or hide the full podcast details.
+                // Tap the name to open the full podcast details.
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.clickable(enabled = header != null) { showDetails = !showDetails },
                 ) {
-                    Artwork(header?.imageUrl, 36.dp, corner = 6.dp)
                     Text(
                         header?.title.orEmpty(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(start = 12.dp).weight(1f, fill = false),
+                        style = MaterialTheme.typography.titleLarge,
                     )
-                    if (header != null) {
-                        Icon(
-                            Icons.Filled.ExpandMore,
-                            contentDescription = "Podcast details",
-                            modifier = Modifier.padding(start = 4.dp).size(20.dp),
-                        )
-                    }
                 }
             },
             actions = {
@@ -231,7 +221,8 @@ private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: Epi
             .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+        Artwork(ep.imageUrl, 44.dp, corner = 6.dp)
+        Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {
             Text(
                 ep.title,
                 style = MaterialTheme.typography.bodyLarge,
