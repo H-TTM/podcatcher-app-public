@@ -93,6 +93,9 @@ class PodcastRepository(
     fun episodeStates(): Flow<Map<String, EpisodeStateEntity>> =
         dao.episodeStates().map { list -> list.associateBy { it.episodeId } }
 
+    /** The episode most recently played, for restoring the mini player after the app was closed. */
+    suspend fun lastPlayed(): EpisodeEntity? = dao.lastPlayed()?.let { EpisodeJson.decode(it.episodeJson) }
+
     suspend fun resumePosition(id: String): Long {
         val s = dao.episodeState(id) ?: return 0
         return if (s.completed) 0 else s.positionMs

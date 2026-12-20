@@ -86,6 +86,9 @@ interface PodcastDao {
     @Query("SELECT * FROM episode_state")
     fun episodeStates(): Flow<List<EpisodeStateEntity>>
 
+    @Query("SELECT * FROM episode_state WHERE updatedAt > 0 ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun lastPlayed(): EpisodeStateEntity?
+
     @Query("SELECT * FROM episode_state WHERE episodeId = :id")
     suspend fun episodeState(id: String): EpisodeStateEntity?
 

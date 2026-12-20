@@ -20,3 +20,7 @@ Ideas discussed but not built yet.
   ads.
 - **Auto-download and pre-check new episodes.** Decided against for now, because it would spend money
   on episodes that never get listened to. Revisit if it becomes per-show opt-in.
+- **Evals for choosing a model.** Mark by hand where the ads really start and end in a handful of
+  episodes and save that as an answer key. Run any candidate model (DeepSeek, Kimi, Haiku, Gemini…) on
+  the same episodes and score how closely its skips match the key, so models can be compared fairly
+  before switching.

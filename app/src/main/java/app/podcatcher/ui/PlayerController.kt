@@ -69,6 +69,7 @@ class PlayerController(context: Context, private val repo: PodcastRepository) {
                 controller = it
                 it.addListener(listener)
                 refresh()
+                restoreLastPlayed(it)
             }
         }, ContextCompat.getMainExecutor(appContext))
 
@@ -102,6 +103,21 @@ class PlayerController(context: Context, private val repo: PodcastRepository) {
             adSkippedMs = extras.getLong(PlayerCommands.EXTRA_AD_SKIPPED_MS),
             adSkippedLabel = extras.getString(PlayerCommands.EXTRA_AD_SKIPPED_LABEL).orEmpty(),
         )
+    }
+
+    /**
+     * After the app (and its player) were closed, load the last episode back in, paused at where you
+     * left off, so the mini player is there to tap play.
+     */
+    private fun restoreLastPlayed(c: MediaController) {
+        if (c.currentMediaItem != null) return // still playing or loaded from this run
+        scope.launch {
+            val episode = repo.lastPlayed() ?: return@launch
+            if (c.currentMediaItem != null) return@launch
+            c.playWhenReady = false
+            c.setMediaItem(episode.toMediaItem(), repo.resumePosition(episode.id))
+            c.prepare()
+        }
     }
 
     fun play(episode: EpisodeEntity) {
