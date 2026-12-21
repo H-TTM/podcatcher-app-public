@@ -41,13 +41,16 @@ object CachedAudio {
             try {
                 source.open(
                     DataSpec.Builder().setUri(url.toUri()).setPosition(position)
-                        .setLength(if (position > 0 && length > 0) length else C.LENGTH_UNSET.toLong()).build()
+                        .setLength(if (length > 0) length else C.LENGTH_UNSET.toLong()).build()
                 )
+                // Never send more than the announced length (a piece of a larger file stops exactly there).
+                var remaining = if (length > 0) length else Long.MAX_VALUE
                 val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val read = source.read(buffer, 0, buffer.size)
+                while (remaining > 0) {
+                    val read = source.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
                     if (read < 0) break
                     sink.write(buffer, 0, read)
+                    remaining -= read
                 }
             } finally {
                 source.close()
