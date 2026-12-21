@@ -84,6 +84,7 @@ private fun money(usd: Double) = app.podcatcher.ads.Gbp.format(usd)
 
 private data class Bucket(val start: LocalDate, val entries: List<CostEntry>) {
     val cost get() = entries.sumOf { it.usage.costUsd }
+    val checks get() = entries.sumOf { it.checks }
 }
 
 @Composable
@@ -121,7 +122,7 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
             ) {
                 Text("Total spent", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(app.podcatcher.ads.Gbp.formatPounds(total), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
-                val n = entries.size
+                val n = entries.sumOf { it.checks }
                 Text(
                     if (n == 0) "No episodes checked yet"
                     else "$n check${if (n == 1) "" else "s"} · about ${money(total / n)} each",
@@ -153,14 +154,14 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
             }
             if (buckets.isEmpty()) item { EmptyRow() }
             items(buckets, key = { it.start.toString() }) { b ->
-                TableRow(period.title(b.start), b.entries.size.toString(), money(b.cost)) { selected = b.start.toString() }
+                TableRow(period.title(b.start), b.checks.toString(), money(b.cost)) { selected = b.start.toString() }
             }
         } else {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(period.title(chosen.start), style = MaterialTheme.typography.titleMedium)
-                        Text("${chosen.entries.size} check${if (chosen.entries.size == 1) "" else "s"} · ${money(chosen.cost)}",
+                        Text("${chosen.checks} check${if (chosen.checks == 1) "" else "s"} · ${money(chosen.cost)}",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(onClick = { selected = null }) { Text("Show all") }

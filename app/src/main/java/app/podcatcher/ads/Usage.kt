@@ -44,6 +44,8 @@ data class CostEntry(
     val podcastTitle: String,
     val source: String,
     val usage: Usage,
+    /** How many checks this entry stands for: 1, except the carried-over total from older versions. */
+    val checks: Int = 1,
 )
 
 /**
@@ -66,13 +68,17 @@ class UsageTracker(context: Context) {
     }
 
     private fun totalsOf(list: List<CostEntry>) =
-        UsageTotals(list.size, list.fold(Usage()) { acc, e -> acc + e.usage })
+        UsageTotals(list.sumOf { it.checks }, list.fold(Usage()) { acc, e -> acc + e.usage })
 
     private fun load(context: Context): List<CostEntry> {
         if (!file.exists()) migrateOldTotals(context)
         if (!file.exists()) return emptyList()
         return file.readLines().mapNotNull { line ->
             if (line.isBlank()) null else runCatching { json.decodeFromString(CostEntry.serializer(), line) }.getOrNull()
+        }.map { e ->
+            // v2.0.19-20 saved the carried-over total without its count; recover it from the label.
+            val n = Regex("^(\\d+) earlier checks$").find(e.episodeTitle)?.groupValues?.get(1)?.toIntOrNull()
+            if (e.episodeId.isEmpty() && n != null && e.checks == 1) e.copy(checks = n) else e
         }
     }
 
@@ -86,7 +92,7 @@ class UsageTracker(context: Context) {
                 prefs.getFloat("minutes", 0f).toDouble(), prefs.getString("cost", null)?.toDoubleOrNull() ?: 0.0,
             )
             val entry = CostEntry(
-                System.currentTimeMillis(), "", if (episodes == 1) "Earlier check" else "$episodes earlier checks", "", "", usage,
+                System.currentTimeMillis(), "", if (episodes == 1) "Earlier check" else "$episodes earlier checks", "", "", usage, checks = episodes,
             )
             file.writeText(json.encodeToString(CostEntry.serializer(), entry) + "\n")
         }
