@@ -53,7 +53,6 @@ fun SettingsScreen(
     credentials: ApiCredentials,
     settings: AppSettings,
     usageFlow: StateFlow<UsageTotals>,
-    onResetUsage: () -> Unit,
     onAdKeysSaved: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -97,7 +96,7 @@ fun SettingsScreen(
             )
             if (adSkip) {
                 SwitchRow("Only on Wi-Fi", "Uploading an episode uses about 50 MB of data.", adWifiOnly, settings::setAdWifiOnly)
-                UsageCard(usage, onReset = onResetUsage)
+                UsageCard(usage)
                 Text("Checked by", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
                 ProviderOption(
                     "Groq + DeepSeek", "Groq transcribes with the open Whisper model, DeepSeek finds the ads. Roughly 3–4p an hour.",
@@ -230,7 +229,7 @@ private fun ProviderOption(title: String, body: String, selected: Boolean, onSel
 
 /** What ad checks have cost so far, estimated from token counts and list prices. */
 @Composable
-private fun UsageCard(totals: UsageTotals, onReset: () -> Unit) {
+private fun UsageCard(totals: UsageTotals) {
     val u = totals.usage
     Column(
         Modifier
@@ -240,6 +239,8 @@ private fun UsageCard(totals: UsageTotals, onReset: () -> Unit) {
             .padding(12.dp),
     ) {
         Text("Spent on ad checks (estimate)", style = MaterialTheme.typography.titleSmall)
+        Text("The Costs tab has the full history, by day, week or month.", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (totals.episodes == 0) {
             Text("Nothing yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
@@ -254,7 +255,6 @@ private fun UsageCard(totals: UsageTotals, onReset: () -> Unit) {
                     if (u.audioMinutes > 0) " · %.0f min transcribed".format(u.audioMinutes) else "",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextButton(onClick = onReset) { Text("Reset") }
         }
     }
 }

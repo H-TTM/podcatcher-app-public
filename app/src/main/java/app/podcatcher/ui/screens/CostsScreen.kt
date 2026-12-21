@@ -1,0 +1,255 @@
+package app.podcatcher.ui.screens
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.podcatcher.ads.CostEntry
+import kotlinx.coroutines.flow.StateFlow
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+
+private enum class Period(val label: String, val bars: Int) { DAY("Days", 14), WEEK("Weeks", 12), MONTH("Months", 12) }
+
+/** Start date of the day, week (Monday) or month that [date] falls in. */
+private fun Period.start(date: LocalDate): LocalDate = when (this) {
+    Period.DAY -> date
+    Period.WEEK -> date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    Period.MONTH -> date.withDayOfMonth(1)
+}
+
+private fun Period.step(date: LocalDate, n: Long): LocalDate = when (this) {
+    Period.DAY -> date.plusDays(n)
+    Period.WEEK -> date.plusWeeks(n)
+    Period.MONTH -> date.plusMonths(n)
+}
+
+private val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM")
+private val shortDay = DateTimeFormatter.ofPattern("d")
+private val shortMonth = DateTimeFormatter.ofPattern("MMM")
+private val monthFmt = DateTimeFormatter.ofPattern("MMMM yyyy")
+private val timeFmt = DateTimeFormatter.ofPattern("d MMM, HH:mm")
+
+private fun Period.title(start: LocalDate): String = when (this) {
+    Period.DAY -> start.format(dayFmt)
+    Period.WEEK -> "Week of " + start.format(DateTimeFormatter.ofPattern("d MMM yyyy"))
+    Period.MONTH -> start.format(monthFmt)
+}
+
+private fun Period.barLabel(start: LocalDate): String = when (this) {
+    Period.DAY, Period.WEEK -> start.format(shortDay)
+    Period.MONTH -> start.format(shortMonth).take(1)
+}
+
+private fun money(usd: Double) = if (usd < 1) "$%.3f".format(usd) else "$%.2f".format(usd)
+
+private data class Bucket(val start: LocalDate, val entries: List<CostEntry>) {
+    val cost get() = entries.sumOf { it.usage.costUsd }
+}
+
+@Composable
+fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
+    val entries by entriesFlow.collectAsStateWithLifecycle()
+    var period by rememberSaveable { mutableStateOf(Period.WEEK) }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) } // ISO start date of the chosen period
+    val zone = remember { ZoneId.systemDefault() }
+
+    val buckets = remember(entries, period) {
+        entries.groupBy { period.start(Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate()) }
+            .map { (start, list) -> Bucket(start, list.sortedByDescending { it.at }) }
+            .sortedByDescending { it.start }
+    }
+    val byStart = buckets.associateBy { it.start }
+    val current = period.start(LocalDate.now(zone))
+    val chart = (period.bars - 1 downTo 0).map { back ->
+        val start = period.step(current, -back.toLong())
+        byStart[start] ?: Bucket(start, emptyList())
+    }
+    val chosen = selected?.let { LocalDate.parse(it) }?.let { byStart[it] ?: Bucket(it, emptyList()) }
+    val total = entries.sumOf { it.usage.costUsd }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
+        item {
+            Text("Ad-skipping costs", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "Estimated from each provider's published prices. Your provider's billing page has the exact figures.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 16.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(16.dp),
+            ) {
+                Text("Total spent", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("$%.2f".format(total), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+                val n = entries.size
+                Text(
+                    if (n == 0) "No episodes checked yet"
+                    else "$n check${if (n == 1) "" else "s"} · about ${money(total / n)} each",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                Period.entries.forEachIndexed { i, p ->
+                    SegmentedButton(
+                        selected = period == p,
+                        onClick = { period = p; selected = null },
+                        shape = SegmentedButtonDefaults.itemShape(i, Period.entries.size),
+                    ) { Text(p.label) }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            CostChart(chart, period, chosen?.start) { start ->
+                selected = if (chosen?.start == start) null else start.toString()
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+
+        if (chosen == null) {
+            item {
+                Text("By ${period.label.lowercase().dropLast(1)}", style = MaterialTheme.typography.titleMedium)
+                Text("Tap a bar or a row to see its episodes.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TableHeader(listOf("Period", "Checks", "Cost"), 56.dp)
+            }
+            if (buckets.isEmpty()) item { EmptyRow() }
+            items(buckets, key = { it.start.toString() }) { b ->
+                TableRow(period.title(b.start), b.entries.size.toString(), money(b.cost)) { selected = b.start.toString() }
+            }
+        } else {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(period.title(chosen.start), style = MaterialTheme.typography.titleMedium)
+                        Text("${chosen.entries.size} check${if (chosen.entries.size == 1) "" else "s"} · ${money(chosen.cost)}",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { selected = null }) { Text("Show all") }
+                }
+                TableHeader(listOf("Episode", "When", "Cost"), 96.dp)
+            }
+            if (chosen.entries.isEmpty()) item { EmptyRow() }
+            items(chosen.entries, key = { "${it.at}:${it.episodeId}" }) { e ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(e.episodeTitle, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (e.podcastTitle.isNotBlank()) Text(e.podcastTitle, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(Instant.ofEpochMilli(e.at).atZone(zone).format(timeFmt), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(96.dp))
+                    Text(money(e.usage.costUsd), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(64.dp))
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun CostChart(bars: List<Bucket>, period: Period, selected: LocalDate?, onSelect: (LocalDate) -> Unit) {
+    val max = bars.maxOfOrNull { it.cost }?.takeIf { it > 0 } ?: 0.01
+    val barColor = MaterialTheme.colorScheme.primary
+    val dimColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    Text("Highest: ${money(bars.maxOf { it.cost })}", style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Canvas(
+        Modifier.fillMaxWidth().height(140.dp).padding(top = 4.dp).pointerInput(bars) {
+            detectTapGestures { pos ->
+                val i = (pos.x / (size.width / bars.size)).toInt().coerceIn(0, bars.size - 1)
+                onSelect(bars[i].start)
+            }
+        },
+    ) {
+        val slot = size.width / bars.size
+        val w = slot * 0.6f
+        bars.forEachIndexed { i, b ->
+            val x = i * slot + (slot - w) / 2
+            drawRoundRect(track, Offset(x, 0f), Size(w, size.height), CornerRadius(6f))
+            val h = (b.cost / max).toFloat() * size.height
+            if (h > 0) drawRoundRect(
+                if (selected == null || selected == b.start) barColor else dimColor,
+                Offset(x, size.height - h), Size(w, h), CornerRadius(6f),
+            )
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        bars.forEach { b ->
+            Text(period.barLabel(b.start), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+    }
+    Text(
+        when (period) {
+            Period.DAY -> "Last 14 days"
+            Period.WEEK -> "Last 12 weeks (labelled by the Monday)"
+            Period.MONTH -> "Last 12 months"
+        },
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun TableHeader(cols: List<String>, mid: androidx.compose.ui.unit.Dp) {
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(cols[0], Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(cols[1], Modifier.width(mid), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(cols[2], Modifier.width(64.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    HorizontalDivider()
+}
+
+@Composable
+private fun TableRow(label: String, count: String, cost: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(count, Modifier.width(56.dp), style = MaterialTheme.typography.bodyMedium)
+        Text(cost, Modifier.width(64.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+    HorizontalDivider()
+}
+
+@Composable
+private fun EmptyRow() {
+    Text("Nothing here yet.", Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+}

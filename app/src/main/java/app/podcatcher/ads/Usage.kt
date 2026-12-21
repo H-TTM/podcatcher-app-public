@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
 
 /**
  * Published list prices in US dollars, used to estimate what each check cost. Check your own
@@ -33,36 +35,61 @@ data class Usage(
 
 data class UsageTotals(val episodes: Int, val usage: Usage)
 
-/** Running total of what ad checks have cost, kept on the device. */
+/** One paid ad check, kept for good so the Costs tab can show spend over time. */
+@Serializable
+data class CostEntry(
+    val at: Long,
+    val episodeId: String,
+    val episodeTitle: String,
+    val podcastTitle: String,
+    val source: String,
+    val usage: Usage,
+)
+
+/**
+ * A permanent log of what ad checks have cost, kept on the device as one JSON line per check.
+ * Nothing in the app clears it: turning ad skipping off and on only hides the Costs tab.
+ */
 class UsageTracker(context: Context) {
-    private val prefs = context.getSharedPreferences("ad_usage", Context.MODE_PRIVATE)
-    private val _totals = MutableStateFlow(read())
+    private val file = File(context.filesDir, "ad_costs.jsonl")
+    private val json = Json { ignoreUnknownKeys = true }
+    private val _entries = MutableStateFlow(load(context))
+    val entries: StateFlow<List<CostEntry>> = _entries.asStateFlow()
+    private val _totals = MutableStateFlow(totalsOf(_entries.value))
     val totals: StateFlow<UsageTotals> = _totals.asStateFlow()
 
     @Synchronized
-    fun add(usage: Usage) {
-        val t = _totals.value
-        val next = UsageTotals(t.episodes + 1, t.usage + usage)
-        prefs.edit()
-            .putInt("episodes", next.episodes)
-            .putLong("input", next.usage.inputTokens)
-            .putLong("output", next.usage.outputTokens)
-            .putFloat("minutes", next.usage.audioMinutes.toFloat())
-            .putString("cost", next.usage.costUsd.toString())
-            .apply()
-        _totals.value = next
+    fun add(entry: CostEntry) {
+        file.appendText(json.encodeToString(CostEntry.serializer(), entry) + "\n")
+        _entries.value = _entries.value + entry
+        _totals.value = totalsOf(_entries.value)
     }
 
-    fun reset() {
+    private fun totalsOf(list: List<CostEntry>) =
+        UsageTotals(list.size, list.fold(Usage()) { acc, e -> acc + e.usage })
+
+    private fun load(context: Context): List<CostEntry> {
+        if (!file.exists()) migrateOldTotals(context)
+        if (!file.exists()) return emptyList()
+        return file.readLines().mapNotNull { line ->
+            if (line.isBlank()) null else runCatching { json.decodeFromString(CostEntry.serializer(), line) }.getOrNull()
+        }
+    }
+
+    /** Earlier versions kept only a running total; carry it over as one entry so nothing is lost. */
+    private fun migrateOldTotals(context: Context) {
+        val prefs = context.getSharedPreferences("ad_usage", Context.MODE_PRIVATE)
+        val episodes = prefs.getInt("episodes", 0)
+        if (episodes > 0) {
+            val usage = Usage(
+                prefs.getLong("input", 0), prefs.getLong("output", 0),
+                prefs.getFloat("minutes", 0f).toDouble(), prefs.getString("cost", null)?.toDoubleOrNull() ?: 0.0,
+            )
+            val entry = CostEntry(
+                System.currentTimeMillis(), "", if (episodes == 1) "Earlier check" else "$episodes earlier checks", "", "", usage,
+            )
+            file.writeText(json.encodeToString(CostEntry.serializer(), entry) + "\n")
+        }
         prefs.edit().clear().apply()
-        _totals.value = UsageTotals(0, Usage())
     }
-
-    private fun read() = UsageTotals(
-        prefs.getInt("episodes", 0),
-        Usage(
-            prefs.getLong("input", 0), prefs.getLong("output", 0),
-            prefs.getFloat("minutes", 0f).toDouble(), prefs.getString("cost", null)?.toDoubleOrNull() ?: 0.0,
-        ),
-    )
 }

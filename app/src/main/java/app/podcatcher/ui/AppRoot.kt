@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -40,6 +41,7 @@ import app.podcatcher.ads.AdScanStatus
 import app.podcatcher.playback.DownloadStatus
 import app.podcatcher.data.db.EpisodeEntity
 import app.podcatcher.ui.screens.ActivityScreen
+import app.podcatcher.ui.screens.CostsScreen
 import app.podcatcher.ui.screens.DownloadsScreen
 import app.podcatcher.ui.screens.EpisodeScreen
 import app.podcatcher.ui.screens.ExploreScreen
@@ -58,6 +60,7 @@ private val baseTabs = listOf(
     Tab("explore", "Explore", Icons.Filled.Explore),
 )
 private val activityTab = Tab("activity", "Activity", Icons.AutoMirrored.Filled.QueueMusic)
+private val costsTab = Tab("costs", "Costs", Icons.Filled.Savings)
 
 @Composable
 fun AppRoot(container: AppContainer, player: PlayerController) {
@@ -72,7 +75,8 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     val queue by queueFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val queueEnabled by container.settings.queueEnabled.collectAsStateWithLifecycle()
     val adScans by container.adStore.scans.collectAsStateWithLifecycle()
-    val tabs = if (queueEnabled) baseTabs + activityTab else baseTabs
+    val adSkipEnabled by container.settings.adSkipEnabled.collectAsStateWithLifecycle()
+    val tabs = baseTabs + listOfNotNull(activityTab.takeIf { queueEnabled }, costsTab.takeIf { adSkipEnabled })
     val backStack by nav.currentBackStackEntryAsState()
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     // Episodes the user tapped, so the episode page opens instantly.
@@ -158,9 +162,10 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                 )
             }
             composable("downloads") { DownloadsScreen(ctx, actions) }
+            composable("costs") { CostsScreen(container.usage.entries) }
             composable("settings") { SettingsScreen(
                     container.credentials, container.settings,
-                    container.usage.totals, onResetUsage = container.usage::reset,
+                    container.usage.totals,
                     onAdKeysSaved = {
                         container.adScanner.scanMissing(
                             downloads.values.filter { it.status == DownloadStatus.COMPLETED }.map { it.id }

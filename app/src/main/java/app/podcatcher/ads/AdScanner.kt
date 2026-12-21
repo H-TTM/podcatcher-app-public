@@ -119,7 +119,9 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         return try {
             val result = app.adDetector.detect(episode, media.downloadCache, app.settings.adProvider.value, scanner.keys)
             store.set(id, AdScan(AdScanStatus.DONE, result.segments, source = result.source, usage = result.usage))
-            app.usage.add(result.usage)
+            app.usage.add(
+                CostEntry(System.currentTimeMillis(), id, episode.title, episode.podcastTitle, result.source.name, result.usage)
+            )
             Result.success()
         } catch (e: AdDetectionException) {
             store.set(id, AdScan(AdScanStatus.FAILED, error = e.message))
