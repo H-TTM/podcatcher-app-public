@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /**
  * Schedules ad scans. Only episodes you chose "Download & skip ads" for (or asked to check) are
@@ -74,6 +76,7 @@ class AdScanner(
         store.set(id, AdScan(AdScanStatus.WAITING))
         val request = OneTimeWorkRequestBuilder<AdScanWorker>()
             .setInputData(workDataOf(AdScanWorker.KEY_ID to id))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(if (settings.adWifiOnly.value) NetworkType.UNMETERED else NetworkType.CONNECTED)
@@ -123,7 +126,11 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             Result.failure()
         } catch (e: Exception) {
             // Network hiccups and server errors (including Claude API errors): try again a couple of times.
-            if (runAttemptCount < 2) {
+            // Connection problems (including Android briefly cutting off background internet, which
+            // shows up as "unable to resolve host") get several patient retries; other errors two.
+            val connection = e is java.net.UnknownHostException || e is java.net.ConnectException ||
+                e is java.net.SocketTimeoutException || e is java.net.NoRouteToHostException
+            if (runAttemptCount < if (connection) 6 else 2) {
                 store.set(id, AdScan(AdScanStatus.WAITING))
                 Result.retry()
             } else {
