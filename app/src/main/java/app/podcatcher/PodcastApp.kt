@@ -19,6 +19,8 @@ import kotlinx.coroutines.MainScope
 import app.podcatcher.playback.DownloadTracker
 import app.podcatcher.playback.MediaComponents
 import okhttp3.OkHttpClient
+import app.podcatcher.ads.Gbp
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 const val USER_AGENT = "Podcatcher/1.0 (Android)"
@@ -55,6 +57,7 @@ class AppContainer(private val app: Application) {
 
     val adStore = AdStore(app)
     val usage = UsageTracker(app)
+        .also { Gbp.load(app); appScope.launch { Gbp.refresh(app, http) } }
     val adDetector = AdDetector(http)
     val adScanner = AdScanner(app, adStore, settings, credentials)
 

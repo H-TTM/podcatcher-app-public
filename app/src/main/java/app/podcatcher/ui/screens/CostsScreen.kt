@@ -80,7 +80,7 @@ private fun Period.barLabel(start: LocalDate): String = when (this) {
     Period.MONTH -> start.format(shortMonth).take(1)
 }
 
-private fun money(usd: Double) = if (usd < 1) "$%.3f".format(usd) else "$%.2f".format(usd)
+private fun money(usd: Double) = app.podcatcher.ads.Gbp.format(usd)
 
 private data class Bucket(val start: LocalDate, val entries: List<CostEntry>) {
     val cost get() = entries.sumOf { it.usage.costUsd }
@@ -111,7 +111,8 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
         item {
             Text("Ad-skipping costs", style = MaterialTheme.typography.headlineSmall)
             Text(
-                "Estimated from each provider's published prices. Your provider's billing page has the exact figures.",
+                "Estimated from each provider's published prices in dollars, shown in pounds at today's exchange rate " +
+                    "(£%.2f to the dollar). Your provider's billing page has the exact figures.".format(app.podcatcher.ads.Gbp.perUsd),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Column(
@@ -119,7 +120,7 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
                     .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(16.dp),
             ) {
                 Text("Total spent", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("$%.2f".format(total), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+                Text(app.podcatcher.ads.Gbp.formatPounds(total), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
                 val n = entries.size
                 Text(
                     if (n == 0) "No episodes checked yet"

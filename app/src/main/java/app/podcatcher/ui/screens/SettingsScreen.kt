@@ -245,8 +245,9 @@ private fun UsageCard(totals: UsageTotals) {
             Text("Nothing yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             Text(
-                "$%.2f over %d episode%s · about $%.3f each".format(
-                    u.costUsd, totals.episodes, if (totals.episodes == 1) "" else "s", u.costUsd / totals.episodes,
+                "%s over %d episode%s · about %s each".format(
+                    app.podcatcher.ads.Gbp.formatPounds(u.costUsd), totals.episodes, if (totals.episodes == 1) "" else "s",
+                    app.podcatcher.ads.Gbp.format(u.costUsd / totals.episodes),
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )
