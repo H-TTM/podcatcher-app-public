@@ -41,7 +41,7 @@ object SmallAudio {
     private const val BITRATE = 32_000
 
     /** Returns the small file, or throws if this phone can't convert it (the caller then sends the original). */
-    suspend fun make(context: Context, cache: Cache, url: String): File = withContext(Dispatchers.Main) {
+    suspend fun make(context: Context, cache: Cache, url: String, onProgress: (Float) -> Unit = {}): File = withContext(Dispatchers.Main) {
         val out = File(context.cacheDir, "transcribe-${url.hashCode()}.m4a").apply { delete() }
         // Read only from the download cache: never fetch the episode again.
         val mediaSources = DefaultMediaSourceFactory(CacheDataSource.Factory().setCache(cache))
@@ -76,8 +76,19 @@ object SmallAudio {
                     }
                 })
                 .build()
-            cont.invokeOnCancellation { transformer.cancel(); out.delete() }
+            // Transformer reports progress only when asked, on this thread.
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            val holder = androidx.media3.transformer.ProgressHolder()
+            val poll = object : Runnable {
+                override fun run() {
+                    if (!cont.isActive) return
+                    if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) onProgress(holder.progress / 100f)
+                    handler.postDelayed(this, 500)
+                }
+            }
+            cont.invokeOnCancellation { handler.removeCallbacks(poll); transformer.cancel(); out.delete() }
             transformer.start(item, out.absolutePath)
+            handler.postDelayed(poll, 500)
         }
     }
 }

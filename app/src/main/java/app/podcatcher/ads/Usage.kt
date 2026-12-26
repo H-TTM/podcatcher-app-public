@@ -46,6 +46,8 @@ data class CostEntry(
     val usage: Usage,
     /** How many checks this entry stands for: 1, except the carried-over total from older versions. */
     val checks: Int = 1,
+    /** Length of the ads this check found. */
+    val adMs: Long = 0,
 )
 
 /**
@@ -65,6 +67,28 @@ class UsageTracker(context: Context) {
         file.appendText(json.encodeToString(CostEntry.serializer(), entry) + "\n")
         _entries.value = _entries.value + entry
         _totals.value = totalsOf(_entries.value)
+    }
+
+    /**
+     * Fills in ad lengths for entries saved before they were recorded, from the saved check results.
+     * The carried-over total gets the ads of checked episodes that have no entry of their own.
+     */
+    @Synchronized
+    fun fillAdLengths(scans: Map<String, AdScan>) {
+        val list = _entries.value
+        if (list.none { it.adMs == 0L }) return
+        val logged = list.map { it.episodeId }.toSet()
+        val unlogged = scans.filter { (id, s) -> id !in logged && s.status == AdScanStatus.DONE }.values.sumOf { it.totalMs }
+        val filled = list.map { e ->
+            when {
+                e.adMs > 0 -> e
+                e.episodeId.isEmpty() -> e.copy(adMs = unlogged)
+                else -> scans[e.episodeId]?.takeIf { it.status == AdScanStatus.DONE }?.let { e.copy(adMs = it.totalMs) } ?: e
+            }
+        }
+        if (filled == list) return
+        file.writeText(filled.joinToString("") { json.encodeToString(CostEntry.serializer(), it) + "\n" })
+        _entries.value = filled
     }
 
     private fun totalsOf(list: List<CostEntry>) =

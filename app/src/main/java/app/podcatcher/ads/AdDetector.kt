@@ -55,7 +55,11 @@ class AdDetector(private val context: android.content.Context, private val http:
         .callTimeout(20, TimeUnit.MINUTES)
         .build()
 
-    data class Result(val segments: List<AdSegment>, val source: AdSource, val usage: Usage, val times: ScanTimes = ScanTimes())
+    data class Result(
+        val segments: List<AdSegment>, val source: AdSource, val usage: Usage, val times: ScanTimes = ScanTimes(),
+        /** The transcript the ads were found in, kept for re-checking with another model. */
+        val transcript: List<TranscriptLine> = emptyList(),
+    )
 
     data class Keys(val groq: String, val deepseek: String, val deepgram: String, val anthropic: String)
 
@@ -67,7 +71,7 @@ class AdDetector(private val context: android.content.Context, private val http:
      * (free). Otherwise the chosen provider transcribes the file: Groq (open Whisper model) then
      * DeepSeek reads it, or Deepgram then Claude reads it.
      */
-    suspend fun detect(episode: EpisodeEntity, cache: Cache, provider: AdProvider, keys: Keys): Result =
+    suspend fun detect(episode: EpisodeEntity, cache: Cache, provider: AdProvider, keys: Keys, progress: OnProgress = {}): Result =
         withContext(Dispatchers.IO) {
             val audioSec = audioDurationSec(cache, episode.audioUrl)
             val reader = when {
@@ -78,8 +82,9 @@ class AdDetector(private val context: android.content.Context, private val http:
             }
             if (reader != null) {
                 feedTranscript(episode, audioSec)?.let { lines ->
+                    progress(ScanProgress(1, 1, "Finding ads"))
                     val (segments, usage) = findAds(episode, lines, reader, keys)
-                    return@withContext Result(segments, AdSource.FEED_TRANSCRIPT, usage)
+                    return@withContext Result(segments, AdSource.FEED_TRANSCRIPT, usage, transcript = lines)
                 }
             }
             when (provider) {
@@ -88,26 +93,51 @@ class AdDetector(private val context: android.content.Context, private val http:
                         throw AdDetectionException("Add your Groq and DeepSeek keys in Settings")
                     }
                     val t0 = System.currentTimeMillis()
-                    val t = groq.transcribe(context, episode, cache, keys.groq, audioSec)
+                    val t = groq.transcribe(context, episode, cache, keys.groq, audioSec, progress)
                     val t1 = System.currentTimeMillis()
                     val lines = t.lines
                     val transcription = Usage(audioMinutes = t.minutes, costUsd = t.minutes * Prices.GROQ_PER_MINUTE)
                     val times = ScanTimes(shrinkMs = t.shrinkMs, uploadBytes = t.uploadBytes, transcribeMs = t1 - t0 - t.shrinkMs)
                     if (lines.isEmpty()) return@withContext Result(emptyList(), AdSource.GROQ, transcription, times)
+                    progress(ScanProgress(4, 4, "Finding ads"))
                     val (segments, usage) = findAds(episode, lines, Reader.DEEPSEEK, keys)
-                    Result(segments, AdSource.GROQ, transcription + usage, times.copy(readMs = System.currentTimeMillis() - t1))
+                    Result(segments, AdSource.GROQ, transcription + usage, times.copy(readMs = System.currentTimeMillis() - t1), lines)
                 }
                 AdProvider.DEEPGRAM_CLAUDE -> {
                     if (keys.deepgram.isBlank() || keys.anthropic.isBlank()) {
                         throw AdDetectionException("Add your Deepgram and Anthropic keys in Settings")
                     }
+                    progress(ScanProgress(1, 2, "Uploading and transcribing"))
                     val lines = transcribe(episode, cache, keys.deepgram)
                     val minutes = (audioSec ?: lines.lastOrNull()?.endSec ?: 0.0) / 60
                     val transcription = Usage(audioMinutes = minutes, costUsd = minutes * Prices.DEEPGRAM_PER_MINUTE)
                     if (lines.isEmpty()) return@withContext Result(emptyList(), AdSource.DEEPGRAM, transcription)
+                    progress(ScanProgress(2, 2, "Finding ads"))
                     val (segments, usage) = findAds(episode, lines, Reader.CLAUDE, keys)
-                    Result(segments, AdSource.DEEPGRAM, transcription + usage)
+                    Result(segments, AdSource.DEEPGRAM, transcription + usage, transcript = lines)
                 }
+            }
+        }
+
+    /**
+     * Only the transcript (no ad finding), for an approved eval episode checked before transcripts
+     * were kept. Uses the feed's transcript when it fits (free), otherwise Groq, otherwise Deepgram.
+     */
+    suspend fun transcribeOnly(episode: EpisodeEntity, cache: Cache, keys: Keys): Pair<List<TranscriptLine>, Usage> =
+        withContext(Dispatchers.IO) {
+            val audioSec = audioDurationSec(cache, episode.audioUrl)
+            feedTranscript(episode, audioSec)?.let { return@withContext it to Usage() }
+            when {
+                keys.groq.isNotBlank() -> {
+                    val t = groq.transcribe(context, episode, cache, keys.groq, audioSec) {}
+                    t.lines to Usage(audioMinutes = t.minutes, costUsd = t.minutes * Prices.GROQ_PER_MINUTE)
+                }
+                keys.deepgram.isNotBlank() -> {
+                    val lines = transcribe(episode, cache, keys.deepgram)
+                    val minutes = (audioSec ?: lines.lastOrNull()?.endSec ?: 0.0) / 60
+                    lines to Usage(audioMinutes = minutes, costUsd = minutes * Prices.DEEPGRAM_PER_MINUTE)
+                }
+                else -> throw AdDetectionException("Add a Groq or Deepgram key in Settings")
             }
         }
 

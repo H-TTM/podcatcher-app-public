@@ -21,6 +21,14 @@ enum class AdSource { FEED_TRANSCRIPT, DEEPGRAM, GROQ, GEMINI /* no longer offer
 /** Which service handles episodes without a usable feed transcript. */
 enum class AdProvider { GROQ_DEEPSEEK, DEEPGRAM_CLAUDE }
 
+/** Where a running check is: step [step] of [steps], with a fraction when it can be measured. */
+data class ScanProgress(val step: Int, val steps: Int, val label: String, val fraction: Float? = null) {
+    /** Rough share of the whole check that's done, for a progress bar. */
+    val overall: Float get() = ((step - 1) + (fraction ?: 0f)) / steps
+}
+
+typealias OnProgress = (ScanProgress) -> Unit
+
 /** How long each step of a check took, to see where the wait goes. */
 @Serializable
 data class ScanTimes(
@@ -40,6 +48,8 @@ data class AdScan(
     val source: AdSource? = null,
     val usage: Usage? = null,
     val times: ScanTimes? = null,
+    /** Live progress while a check runs; never saved. */
+    @kotlinx.serialization.Transient val progress: ScanProgress? = null,
 ) {
     val totalMs: Long get() = segments.sumOf { it.endMs - it.startMs }
 }

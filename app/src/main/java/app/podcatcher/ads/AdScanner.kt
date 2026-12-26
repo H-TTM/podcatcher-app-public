@@ -37,6 +37,7 @@ class AdScanner(
     private val store: AdStore,
     private val settings: AppSettings,
     private val credentials: ApiCredentials,
+    private val evalSet: EvalSet,
 ) {
     private val prefs = context.getSharedPreferences("ad_requests", Context.MODE_PRIVATE)
 
@@ -67,6 +68,21 @@ class AdScanner(
         WorkManager.getInstance(context).cancelUniqueWork(workName(id))
         prefs.edit().remove(id).apply()
         store.remove(id)
+        evalSet.removeTranscript(id) // an approved episode keeps its own copy in the eval set
+    }
+
+    /** "Skips were right": add the episode to the eval set, fetching its transcript if it wasn't kept. */
+    fun approve(episode: EpisodeEntity) {
+        val scan = store.get(episode.id)?.takeIf { it.status == AdScanStatus.DONE } ?: return
+        val case = evalSet.approve(episode, scan)
+        if (case.transcript.isEmpty()) {
+            val request = OneTimeWorkRequestBuilder<EvalTranscriptWorker>()
+                .setInputData(workDataOf(AdScanWorker.KEY_ID to episode.id))
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork("eval-transcript:${episode.id}", ExistingWorkPolicy.KEEP, request)
+        }
     }
 
     /** Picks up requested episodes whose check never ran, e.g. after the keys are first added. */
@@ -138,15 +154,19 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val askedAt = inputData.getLong(KEY_ASKED_AT, 0)
         val startedAt = System.currentTimeMillis()
         return try {
-            val result = app.adDetector.detect(episode, media.downloadCache, app.settings.adProvider.value, scanner.keys)
+            val result = app.adDetector.detect(episode, media.downloadCache, app.settings.adProvider.value, scanner.keys) { p ->
+                store.set(id, AdScan(AdScanStatus.ANALYSING, progress = p))
+            }
             val now = System.currentTimeMillis()
             val times = result.times.copy(
                 waitMs = if (askedAt > 0) startedAt - askedAt else 0,
                 totalMs = now - if (askedAt > 0) askedAt else startedAt,
             )
             store.set(id, AdScan(AdScanStatus.DONE, result.segments, source = result.source, usage = result.usage, times = times))
+            app.evalSet.saveTranscript(id, result.transcript)
             app.usage.add(
-                CostEntry(System.currentTimeMillis(), id, episode.title, episode.podcastTitle, result.source.name, result.usage)
+                CostEntry(System.currentTimeMillis(), id, episode.title, episode.podcastTitle, result.source.name, result.usage,
+                    adMs = result.segments.sumOf { it.endMs - it.startMs })
             )
             Result.success()
         } catch (e: AdDetectionException) {
@@ -171,5 +191,32 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     companion object {
         const val KEY_ID = "id"
         const val KEY_ASKED_AT = "asked_at"
+    }
+}
+
+/** Fetches the transcript for an approved eval episode that was checked before transcripts were kept. */
+@OptIn(UnstableApi::class)
+class EvalTranscriptWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val id = inputData.getString(AdScanWorker.KEY_ID) ?: return Result.failure()
+        val app = applicationContext.appContainer
+        val case = app.evalSet.cases.value[id]?.takeIf { it.transcript.isEmpty() } ?: return Result.success()
+        val media = withContext(Dispatchers.Main) { app.media }
+        val download = withContext(Dispatchers.IO) { media.downloadManager.downloadIndex.getDownload(id) }
+        if (download?.state != Download.STATE_COMPLETED) return Result.failure() // deleted before it ran
+        val episode = app.repository.findEpisode(id) ?: return Result.failure()
+        return try {
+            val (lines, usage) = app.adDetector.transcribeOnly(episode, media.downloadCache, app.adScanner.keys)
+            app.evalSet.saveTranscript(id, lines)
+            if (usage.costUsd > 0) app.usage.add(
+                CostEntry(System.currentTimeMillis(), id, episode.title, episode.podcastTitle, "EVAL_TRANSCRIPT", usage,
+                    adMs = case.segments.sumOf { it.endMs - it.startMs })
+            )
+            Result.success()
+        } catch (e: AdDetectionException) {
+            Result.failure()
+        } catch (e: Exception) {
+            if (runAttemptCount < 4) Result.retry() else Result.failure()
+        }
     }
 }

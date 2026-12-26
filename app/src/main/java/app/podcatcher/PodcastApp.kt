@@ -20,6 +20,7 @@ import app.podcatcher.playback.DownloadTracker
 import app.podcatcher.playback.MediaComponents
 import okhttp3.OkHttpClient
 import app.podcatcher.ads.Gbp
+import app.podcatcher.ads.EvalSet
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
@@ -59,7 +60,9 @@ class AppContainer(private val app: Application) {
     val usage = UsageTracker(app)
         .also { Gbp.load(app); appScope.launch { Gbp.refresh(app, http) } }
     val adDetector = AdDetector(app, http)
-    val adScanner = AdScanner(app, adStore, settings, credentials)
+    val evalSet = EvalSet(app)
+    val adScanner = AdScanner(app, adStore, settings, credentials, evalSet)
+        .also { usage.fillAdLengths(adStore.scans.value) }
 
     // Created lazily on the main thread (DownloadManager must live on one looper).
     val media by lazy { MediaComponents(app) }

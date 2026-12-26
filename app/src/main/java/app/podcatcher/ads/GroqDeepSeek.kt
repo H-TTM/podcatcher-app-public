@@ -21,6 +21,7 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okio.buffer
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import android.content.Context
@@ -37,17 +38,22 @@ class GroqTranscriber(private val http: OkHttpClient) {
     data class Transcription(val lines: List<TranscriptLine>, val minutes: Double, val shrinkMs: Long, val uploadBytes: Long)
 
     /** Returns the transcript, how many minutes of audio were sent, and how long making the small copy took. */
-    suspend fun transcribe(context: Context, episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double?): Transcription {
+    suspend fun transcribe(
+        context: Context, episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double?, progress: OnProgress,
+    ): Transcription {
         val length = CachedAudio.length(cache, episode.audioUrl)
         if (length <= 0) throw AdDetectionException("Episode isn't fully downloaded")
         val minutes = (audioSec ?: 0.0) / 60
         // Upload a small mono copy when the phone can make one; it's a fraction of the original's size.
         val started = System.currentTimeMillis()
-        val small = runCatching { SmallAudio.make(context, cache, episode.audioUrl) }.getOrNull()
+        progress(ScanProgress(1, 4, "Shrinking audio", 0f))
+        val small = runCatching {
+            SmallAudio.make(context, cache, episode.audioUrl) { f -> progress(ScanProgress(1, 4, "Shrinking audio", f)) }
+        }.getOrNull()
         val shrinkMs = System.currentTimeMillis() - started
         if (small != null) {
             try {
-                val body = small.asRequestBody("audio/mp4".toMediaType())
+                val body = Counting(small.asRequestBody("audio/mp4".toMediaType()), progress)
                 return Transcription(post(body, "episode.m4a", key, 0.0), minutes, shrinkMs, small.length())
             } catch (_: TooLarge) {
                 // Very long episodes; fall through to sending the original in pieces.
@@ -55,12 +61,14 @@ class GroqTranscriber(private val http: OkHttpClient) {
                 small.delete()
             }
         }
-        return Transcription(original(episode, cache, key, audioSec, length), minutes, shrinkMs, length)
+        return Transcription(original(episode, cache, key, audioSec, length, progress), minutes, shrinkMs, length)
     }
 
-    private fun original(episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double?, length: Long): List<TranscriptLine> {
+    private fun original(
+        episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double?, length: Long, progress: OnProgress,
+    ): List<TranscriptLine> {
         try {
-            return send(episode, cache, key, 0, length, 0.0)
+            return send(episode, cache, key, 0, length, 0.0, progress)
         } catch (e: TooLarge) {
             // Groq's free tier takes smaller files than paid accounts. MP3 can be cut at any byte
             // (each frame stands alone), so send it in pieces and shift each piece's timings.
@@ -73,7 +81,7 @@ class GroqTranscriber(private val http: OkHttpClient) {
             while (position < length) {
                 val size = minOf(chunk, length - position)
                 val offsetSec = audioSec * position / length // exact for constant bitrate, close otherwise
-                lines += send(episode, cache, key, position, size, offsetSec)
+                lines += send(episode, cache, key, position, size, offsetSec, progress)
                 position += size
             }
             return lines
@@ -82,10 +90,35 @@ class GroqTranscriber(private val http: OkHttpClient) {
 
     private class TooLarge : Exception()
 
-    private fun send(episode: EpisodeEntity, cache: Cache, key: String, position: Long, size: Long, offsetSec: Double): List<TranscriptLine> {
+    /** Reports upload progress, then "Transcribing" once every byte has gone. */
+    private class Counting(private val body: RequestBody, private val progress: OnProgress) : RequestBody() {
+        override fun contentType() = body.contentType()
+        override fun contentLength() = body.contentLength()
+        override fun writeTo(sink: okio.BufferedSink) {
+            val total = contentLength().coerceAtLeast(1)
+            var sent = 0L
+            var lastPct = -1
+            val counting = object : okio.ForwardingSink(sink) {
+                override fun write(source: okio.Buffer, byteCount: Long) {
+                    super.write(source, byteCount)
+                    sent += byteCount
+                    val pct = (sent * 100 / total).toInt()
+                    if (pct != lastPct) { lastPct = pct; progress(ScanProgress(2, 4, "Uploading", pct / 100f)) }
+                }
+            }
+            val buffered = counting.buffer()
+            body.writeTo(buffered)
+            buffered.flush()
+            progress(ScanProgress(3, 4, "Transcribing"))
+        }
+    }
+
+    private fun send(
+        episode: EpisodeEntity, cache: Cache, key: String, position: Long, size: Long, offsetSec: Double, progress: OnProgress,
+    ): List<TranscriptLine> {
         val mime = CachedAudio.mimeType(episode.audioUrl)
         val ext = when (mime) { "audio/mp4" -> "m4a"; "audio/ogg" -> "ogg"; "audio/wav" -> "wav"; else -> "mp3" }
-        return post(CachedAudio.requestBody(cache, episode.audioUrl, size, mime, position), "episode.$ext", key, offsetSec)
+        return post(Counting(CachedAudio.requestBody(cache, episode.audioUrl, size, mime, position), progress), "episode.$ext", key, offsetSec)
     }
 
     private fun post(file: RequestBody, fileName: String, key: String, offsetSec: Double): List<TranscriptLine> {

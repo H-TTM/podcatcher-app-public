@@ -130,6 +130,23 @@ fun EpisodeScreen(
                         Text(if (scan?.status == AdScanStatus.DONE) "Check again" else "Check for ads")
                     }
                 }
+                app.podcatcher.ui.AdCheckProgress(scan, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                if (scan?.status == AdScanStatus.DONE) {
+                    val case = ctx.evalCases[ep.id]
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (case != null) {
+                            Text(
+                                "✓ In eval set" + if (case.transcript.isEmpty()) " · getting transcript" else "",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { actions.unapproveAds(ep.id) }) { Text("Remove") }
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { actions.approveAds(ep) }) { Text("Skips were right") }
+                        }
+                    }
+                }
                 scan?.times?.takeIf { scan.status == AdScanStatus.DONE && it.totalMs > 0 }?.let { t ->
                     Text(
                         scanTimesText(t),

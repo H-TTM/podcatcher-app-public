@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** A timed line of transcript. */
+@kotlinx.serialization.Serializable
 data class TranscriptLine(val startSec: Double, val endSec: Double, val text: String)
 
 /** Parses the transcript formats podcasts publish in their feeds (Podcasting 2.0 JSON, WebVTT, SRT). */

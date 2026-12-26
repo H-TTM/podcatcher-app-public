@@ -62,11 +62,25 @@ private val baseTabs = listOf(
 private val activityTab = Tab("activity", "Activity", Icons.AutoMirrored.Filled.QueueMusic)
 private val costsTab = Tab("costs", "Costs", Icons.Filled.Savings)
 
+/** Shares the eval set as a JSON file (to Drive, email, etc.). */
+private fun exportEvalSet(context: android.content.Context, json: String) {
+    val dir = java.io.File(context.cacheDir, "exports").apply { mkdirs() }
+    val file = java.io.File(dir, "podcatcher-eval-set.json").apply { writeText(json) }
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+        .setType("application/json")
+        .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        .putExtra(android.content.Intent.EXTRA_SUBJECT, "Podcatcher eval set")
+        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(android.content.Intent.createChooser(send, "Export eval set"))
+}
+
 @Composable
 fun AppRoot(container: AppContainer, player: PlayerController) {
     val repo = container.repository
     val scope = container.appScope
     val nav = rememberNavController()
+    val androidContext = androidx.compose.ui.platform.LocalContext.current
     val playerState by player.state.collectAsStateWithLifecycle()
     val downloads by container.downloads.items.collectAsStateWithLifecycle()
     val statesFlow = remember(repo) { repo.episodeStates() }
@@ -75,6 +89,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     val queue by queueFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val queueEnabled by container.settings.queueEnabled.collectAsStateWithLifecycle()
     val adScans by container.adStore.scans.collectAsStateWithLifecycle()
+    val evalCases by container.evalSet.cases.collectAsStateWithLifecycle()
     val adSkipEnabled by container.settings.adSkipEnabled.collectAsStateWithLifecycle()
     val tabs = baseTabs + listOfNotNull(activityTab.takeIf { queueEnabled }, costsTab.takeIf { adSkipEnabled })
     val backStack by nav.currentBackStackEntryAsState()
@@ -82,7 +97,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     // Episodes the user tapped, so the episode page opens instantly.
     val openedEpisodes = remember { mutableStateMapOf<String, EpisodeEntity>() }
 
-    val ctx = EpisodeContext(playerState, downloads, states, remember(queue) { queue.map { it.id }.toSet() }, queueEnabled, adScans)
+    val ctx = EpisodeContext(playerState, downloads, states, remember(queue) { queue.map { it.id }.toSet() }, queueEnabled, adScans, evalCases)
 
     val openPodcast: (String) -> Unit = { url -> nav.navigate("podcast/${Uri.encode(url)}") }
     var askDownload by remember { mutableStateOf<EpisodeEntity?>(null) }
@@ -104,6 +119,8 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
             },
             openPodcast = openPodcast,
             scanAds = container.adScanner::enqueue,
+            approveAds = container.adScanner::approve,
+            unapproveAds = container.evalSet::remove,
         )
     }
 
@@ -166,6 +183,8 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
             composable("settings") { SettingsScreen(
                     container.credentials, container.settings,
                     container.usage.totals,
+                    evalCount = evalCases.size,
+                    onExportEval = { exportEvalSet(androidContext, container.evalSet.exportJson()) },
                     onAdKeysSaved = {
                         container.adScanner.scanMissing(
                             downloads.values.filter { it.status == DownloadStatus.COMPLETED }.map { it.id }

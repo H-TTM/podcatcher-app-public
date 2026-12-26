@@ -82,10 +82,29 @@ private fun Period.barLabel(start: LocalDate): String = when (this) {
 
 private fun money(usd: Double) = app.podcatcher.ads.Gbp.format(usd)
 
-private data class Bucket(val start: LocalDate, val entries: List<CostEntry>) {
+private data class Bucket(val start: LocalDate, val entries: List<CostEntry>, val saved: (CostEntry) -> Long = { 0 }) {
     val cost get() = entries.sumOf { it.usage.costUsd }
     val checks get() = entries.sumOf { it.checks }
+    val adMs get() = entries.sumOf(saved)
 }
+
+/** Ad time to count for each entry: an episode checked again only counts its latest check. */
+private fun savedTime(entries: List<CostEntry>): (CostEntry) -> Long {
+    val latest = entries.filter { it.episodeId.isNotEmpty() }.groupBy { it.episodeId }.mapValues { (_, l) -> l.maxOf { it.at } }
+    return { e -> if (e.episodeId.isEmpty() || latest[e.episodeId] == e.at) e.adMs else 0 }
+}
+
+private fun duration(ms: Long): String {
+    val m = ms / 60_000
+    return when {
+        m >= 60 -> "${m / 60}h ${m % 60}m"
+        m >= 1 -> "${m}m ${(ms / 1000) % 60}s"
+        else -> "${ms / 1000}s"
+    }
+}
+
+/** Cost per minute of ads removed, e.g. "0.6p a minute of ads". */
+private fun perAdMinute(usd: Double, adMs: Long) = if (adMs < 1000) null else money(usd / (adMs / 60_000.0)) + " a minute of ads"
 
 @Composable
 fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
@@ -94,9 +113,10 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) } // ISO start date of the chosen period
     val zone = remember { ZoneId.systemDefault() }
 
+    val saved = remember(entries) { savedTime(entries) }
     val buckets = remember(entries, period) {
         entries.groupBy { period.start(Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate()) }
-            .map { (start, list) -> Bucket(start, list.sortedByDescending { it.at }) }
+            .map { (start, list) -> Bucket(start, list.sortedByDescending { it.at }, saved) }
             .sortedByDescending { it.start }
     }
     val byStart = buckets.associateBy { it.start }
@@ -107,6 +127,7 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
     }
     val chosen = selected?.let { LocalDate.parse(it) }?.let { byStart[it] ?: Bucket(it, emptyList()) }
     val total = entries.sumOf { it.usage.costUsd }
+    val totalAdMs = entries.sumOf(saved)
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
         item {
@@ -128,6 +149,14 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
                     else "$n check${if (n == 1) "" else "s"} · about ${money(total / n)} each",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (totalAdMs > 0) {
+                    HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                    Text("Ads removed", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(duration(totalAdMs), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+                    perAdMinute(total, totalAdMs)?.let {
+                        Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 Period.entries.forEachIndexed { i, p ->
@@ -150,30 +179,34 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
                 Text("By ${period.label.lowercase().dropLast(1)}", style = MaterialTheme.typography.titleMedium)
                 Text("Tap a bar or a row to see its episodes.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TableHeader(listOf("Period", "Checks", "Cost"), 56.dp)
+                TableHeader(listOf("Period", "Checks", "Ads", "Cost"))
             }
             if (buckets.isEmpty()) item { EmptyRow() }
             items(buckets, key = { it.start.toString() }) { b ->
-                TableRow(period.title(b.start), b.checks.toString(), money(b.cost)) { selected = b.start.toString() }
+                TableRow(listOf(period.title(b.start), b.checks.toString(), if (b.adMs > 0) duration(b.adMs) else "–", money(b.cost))) {
+                    selected = b.start.toString()
+                }
             }
         } else {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(period.title(chosen.start), style = MaterialTheme.typography.titleMedium)
-                        Text("${chosen.checks} check${if (chosen.checks == 1) "" else "s"} · ${money(chosen.cost)}",
+                        Text("${chosen.checks} check${if (chosen.checks == 1) "" else "s"} · ${money(chosen.cost)}" +
+                            (if (chosen.adMs > 0) " · ${duration(chosen.adMs)} of ads" else ""),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(onClick = { selected = null }) { Text("Show all") }
                 }
-                TableHeader(listOf("Episode", "When", "Cost"), 96.dp)
+                TableHeader(listOf("Episode", "When", "Cost"))
             }
             if (chosen.entries.isEmpty()) item { EmptyRow() }
             items(chosen.entries, key = { "${it.at}:${it.episodeId}" }) { e ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(e.episodeTitle, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (e.podcastTitle.isNotBlank()) Text(e.podcastTitle, style = MaterialTheme.typography.bodySmall,
+                        val sub = listOfNotNull(e.podcastTitle.takeIf { it.isNotBlank() }, e.adMs.takeIf { it > 0 }?.let { "${duration(it)} of ads" })
+                        if (sub.isNotEmpty()) Text(sub.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(Instant.ofEpochMilli(e.at).atZone(zone).format(timeFmt), style = MaterialTheme.typography.bodySmall,
@@ -231,21 +264,25 @@ private fun CostChart(bars: List<Bucket>, period: Period, selected: LocalDate?, 
 }
 
 @Composable
-private fun TableHeader(cols: List<String>, mid: androidx.compose.ui.unit.Dp) {
-    Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+/** Column widths after the first (which takes the rest): 3 columns = When, Cost; 4 = Checks, Ads, Cost. */
+private fun widths(n: Int) = if (n == 3) listOf(96.dp, 64.dp) else listOf(52.dp, 72.dp, 64.dp)
+
+@Composable
+private fun TableHeader(cols: List<String>) {
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp)) {
         Text(cols[0], Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(cols[1], Modifier.width(mid), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(cols[2], Modifier.width(64.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        cols.drop(1).zip(widths(cols.size)).forEach { (c, w) ->
+            Text(c, Modifier.width(w), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
     HorizontalDivider()
 }
 
 @Composable
-private fun TableRow(label: String, count: String, cost: String, onClick: () -> Unit) {
+private fun TableRow(cells: List<String>, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Text(count, Modifier.width(56.dp), style = MaterialTheme.typography.bodyMedium)
-        Text(cost, Modifier.width(64.dp), style = MaterialTheme.typography.bodyMedium)
+        Text(cells[0], Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        cells.drop(1).zip(widths(cells.size)).forEach { (c, w) -> Text(c, Modifier.width(w), style = MaterialTheme.typography.bodyMedium) }
     }
     HorizontalDivider()
 }

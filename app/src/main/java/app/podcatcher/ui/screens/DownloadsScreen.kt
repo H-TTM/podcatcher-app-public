@@ -88,6 +88,7 @@ fun DownloadsScreen(ctx: EpisodeContext, actions: EpisodeActions) {
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
                             )
                         }
+                        app.podcatcher.ui.AdCheckProgress(ctx.adScans[ep.id], Modifier.padding(top = 4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                             formatDate(ep.pubDate)?.let {
                                 StatusText(it)

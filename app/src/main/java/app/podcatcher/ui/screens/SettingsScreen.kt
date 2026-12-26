@@ -53,6 +53,8 @@ fun SettingsScreen(
     credentials: ApiCredentials,
     settings: AppSettings,
     usageFlow: StateFlow<UsageTotals>,
+    evalCount: Int,
+    onExportEval: () -> Unit,
     onAdKeysSaved: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -137,6 +139,17 @@ fun SettingsScreen(
                     ) { Text("Save keys") }
                     if (adKeysSaved) Text("Saved", modifier = Modifier.padding(start = 12.dp),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+                Text("Eval set", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (evalCount == 0) "Empty. On an episode whose skips were right, tap \"Skips were right\" to add it. " +
+                        "These are used to test a different model against results you've approved."
+                    else "$evalCount episode${if (evalCount == 1) "" else "s"} whose skips you approved, kept on this phone " +
+                        "even after you delete the downloads. Export saves a copy, e.g. to Drive.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = onExportEval, enabled = evalCount > 0, modifier = Modifier.padding(bottom = 16.dp)) {
+                    Text("Export eval set")
                 }
             } else Spacer(Modifier.height(24.dp))
             Text("Podcast Index API", style = MaterialTheme.typography.titleMedium)

@@ -24,3 +24,7 @@ Ideas discussed but not built yet.
   episodes and save that as an answer key. Run any candidate model (DeepSeek, Kimi, Haiku, Gemini…) on
   the same episodes and score how closely its skips match the key, so models can be compared fairly
   before switching.
+
+## Import and export from other podcast apps
+- **Subscriptions (easy):** import and export OPML, the standard format nearly every podcast app reads and writes.
+- **Played episodes and progress (depends on the app):** there's no standard. Each app's export needs its own importer (e.g. AntennaPod exports a database file). Needs to know which app, and a sample export. Exporting our own history is easy, but other apps would only take the subscriptions.

@@ -80,6 +80,8 @@ data class EpisodeContext(
     val queuedIds: Set<String>,
     val queueEnabled: Boolean = false,
     val adScans: Map<String, AdScan> = emptyMap(),
+    /** Episodes in the eval set (ad skips you confirmed were right). */
+    val evalCases: Map<String, app.podcatcher.ads.EvalCase> = emptyMap(),
 )
 
 class EpisodeActions(
@@ -93,19 +95,35 @@ class EpisodeActions(
     val openEpisode: (EpisodeEntity) -> Unit,
     val openPodcast: (String) -> Unit,
     val scanAds: (String) -> Unit = {},
+    val approveAds: (EpisodeEntity) -> Unit = {},
+    val unapproveAds: (String) -> Unit = {},
 )
 
 /** One-line ad scan status, e.g. "3 ads · 4 min skipped". Null when there's nothing to say. */
 fun adStatusText(scan: AdScan?): String? = when (scan?.status) {
     null -> null
     AdScanStatus.WAITING -> "Waiting to check for ads"
-    AdScanStatus.ANALYSING -> "Checking for ads…"
+    AdScanStatus.ANALYSING -> scan.progress?.let { p ->
+        "Checking for ads · step ${p.step} of ${p.steps}: ${p.label}" + (p.fraction?.let { " ${(it * 100).toInt()}%" } ?: "…")
+    } ?: "Checking for ads…"
     AdScanStatus.FAILED -> "Ad check failed" + (scan.error?.let { ": $it" } ?: "")
     AdScanStatus.DONE -> (if (scan.segments.isEmpty()) "No ads found" else {
         val n = scan.segments.size
         "$n ad${if (n == 1) "" else "s"} skipped · " + formatAdLength(scan.totalMs)
     }) + (if (scan.source == AdSource.FEED_TRANSCRIPT) " · from show's transcript" else "") +
         (scan.usage?.takeIf { it.costUsd > 0 }?.let { " · ~" + app.podcatcher.ads.Gbp.format(it.costUsd) } ?: "")
+}
+
+/** A thin bar showing how far a running ad check has got. */
+@Composable
+fun AdCheckProgress(scan: AdScan?, modifier: Modifier = Modifier) {
+    if (scan?.status != AdScanStatus.ANALYSING) return
+    val p = scan.progress
+    if (p == null) {
+        androidx.compose.material3.LinearProgressIndicator(modifier.fillMaxWidth())
+    } else {
+        androidx.compose.material3.LinearProgressIndicator(progress = { p.overall }, modifier = modifier.fillMaxWidth())
+    }
 }
 
 /** Small "Transcript" tag for episodes whose feed publishes a timed transcript. */
