@@ -163,6 +163,27 @@ class PodcastRepository(
         dao.upsertEpisodes(episodes)
     }
 
+    /** Subscribes to every feed in an OPML file not already subscribed. Returns (added, failed). */
+    suspend fun importOpml(xml: String, onProgress: (done: Int, total: Int) -> Unit): Pair<Int, Int> = coroutineScope {
+        val have = dao.allSubscriptions().map { it.feedUrl }.toSet()
+        val urls = Opml.feedUrls(xml).filter { it !in have }
+        val gate = Semaphore(4)
+        val done = java.util.concurrent.atomic.AtomicInteger()
+        onProgress(0, urls.size)
+        val results = urls.map { url ->
+            async {
+                gate.withPermit {
+                    val ok = runCatching { val (h, eps) = refreshPodcast(url); subscribe(h, eps) }.isSuccess
+                    onProgress(done.incrementAndGet(), urls.size)
+                    ok
+                }
+            }
+        }.awaitAll()
+        results.count { it } to results.count { !it }
+    }
+
+    suspend fun exportOpml(): String = Opml.write(dao.allSubscriptions().sortedBy { it.title.lowercase() })
+
     suspend fun unsubscribe(feedUrl: String) {
         dao.deleteSubscription(feedUrl)
         dao.deleteEpisodes(feedUrl)

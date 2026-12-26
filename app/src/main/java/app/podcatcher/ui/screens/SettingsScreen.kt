@@ -55,6 +55,9 @@ fun SettingsScreen(
     usageFlow: StateFlow<UsageTotals>,
     evalCount: Int,
     onExportEval: () -> Unit,
+    opmlStatus: String?,
+    onImportOpml: (android.net.Uri) -> Unit,
+    onExportOpml: () -> Unit,
     onAdKeysSaved: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -72,6 +75,9 @@ fun SettingsScreen(
     var secret by rememberSaveable { mutableStateOf(credentials.secret) }
     var showSecret by rememberSaveable { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
+    val pickOpml = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(onImportOpml) }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -90,6 +96,19 @@ fun SettingsScreen(
                 }
                 Switch(checked = queueEnabled, onCheckedChange = settings::setQueueEnabled, modifier = Modifier.padding(start = 16.dp))
             }
+            Text("Subscriptions", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Move your podcasts to or from another app with an OPML file. Most podcast apps can export and import one.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row {
+                TextButton(onClick = { pickOpml.launch(arrayOf("*/*")) }) { Text("Import OPML") }
+                TextButton(onClick = onExportOpml) { Text("Export OPML") }
+            }
+            opmlStatus?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
+            Spacer(Modifier.height(24.dp))
             SwitchRow(
                 "Skip ads",
                 "When you download an episode you can choose \"Download & skip ads\". AI then finds the ads in it and the " +

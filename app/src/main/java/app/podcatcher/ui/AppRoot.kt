@@ -63,16 +63,20 @@ private val activityTab = Tab("activity", "Activity", Icons.AutoMirrored.Filled.
 private val costsTab = Tab("costs", "Costs", Icons.Filled.Savings)
 
 /** Shares the eval set as a JSON file (to Drive, email, etc.). */
-private fun exportEvalSet(context: android.content.Context, json: String) {
+private fun exportEvalSet(context: android.content.Context, json: String) =
+    shareFile(context, "podcatcher-eval-set.json", json, "application/json", "Export eval set")
+
+/** Offers a file through the share sheet: save to Drive, email, send to another app. */
+private fun shareFile(context: android.content.Context, name: String, text: String, mime: String, title: String) {
     val dir = java.io.File(context.cacheDir, "exports").apply { mkdirs() }
-    val file = java.io.File(dir, "podcatcher-eval-set.json").apply { writeText(json) }
+    val file = java.io.File(dir, name).apply { writeText(text) }
     val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
     val send = android.content.Intent(android.content.Intent.ACTION_SEND)
-        .setType("application/json")
+        .setType(mime)
         .putExtra(android.content.Intent.EXTRA_STREAM, uri)
-        .putExtra(android.content.Intent.EXTRA_SUBJECT, "Podcatcher eval set")
+        .putExtra(android.content.Intent.EXTRA_SUBJECT, name)
         .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(android.content.Intent.createChooser(send, "Export eval set"))
+    context.startActivity(android.content.Intent.createChooser(send, title))
 }
 
 @Composable
@@ -81,6 +85,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     val scope = container.appScope
     val nav = rememberNavController()
     val androidContext = androidx.compose.ui.platform.LocalContext.current
+    var opmlStatus by rememberSaveable { mutableStateOf<String?>(null) }
     val playerState by player.state.collectAsStateWithLifecycle()
     val downloads by container.downloads.items.collectAsStateWithLifecycle()
     val statesFlow = remember(repo) { repo.episodeStates() }
@@ -185,6 +190,30 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                     container.usage.totals,
                     evalCount = evalCases.size,
                     onExportEval = { exportEvalSet(androidContext, container.evalSet.exportJson()) },
+                    opmlStatus = opmlStatus,
+                    onImportOpml = { uri ->
+                        scope.launch {
+                            opmlStatus = "Reading file…"
+                            val xml = runCatching {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    androidContext.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
+                                }
+                            }.getOrNull()
+                            opmlStatus = if (xml == null) "Couldn't read that file" else runCatching {
+                                val (added, failed) = repo.importOpml(xml) { done, total -> opmlStatus = "Importing $done of $total…" }
+                                when {
+                                    added == 0 && failed == 0 -> "Nothing new: you're already subscribed to everything in that file"
+                                    failed == 0 -> "Added $added podcast${if (added == 1) "" else "s"}"
+                                    else -> "Added $added; $failed couldn't be loaded (their feeds may have moved)"
+                                }
+                            }.getOrElse { "That doesn't look like an OPML file" }
+                        }
+                    },
+                    onExportOpml = {
+                        scope.launch {
+                            shareFile(androidContext, "podcatcher-subscriptions.opml", repo.exportOpml(), "text/x-opml", "Export subscriptions")
+                        }
+                    },
                     onAdKeysSaved = {
                         container.adScanner.scanMissing(
                             downloads.values.filter { it.status == DownloadStatus.COMPLETED }.map { it.id }

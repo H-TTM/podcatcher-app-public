@@ -26,5 +26,5 @@ Ideas discussed but not built yet.
   before switching.
 
 ## Import and export from other podcast apps
-- **Subscriptions (easy):** import and export OPML, the standard format nearly every podcast app reads and writes.
+- **Subscriptions:** done. Import and export OPML in Settings.
 - **Played episodes and progress (depends on the app):** there's no standard. Each app's export needs its own importer (e.g. AntennaPod exports a database file). Needs to know which app, and a sample export. Exporting our own history is easy, but other apps would only take the subscriptions.
