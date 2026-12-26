@@ -21,6 +21,17 @@ enum class AdSource { FEED_TRANSCRIPT, DEEPGRAM, GROQ, GEMINI /* no longer offer
 /** Which service handles episodes without a usable feed transcript. */
 enum class AdProvider { GROQ_DEEPSEEK, DEEPGRAM_CLAUDE }
 
+/** How long each step of a check took, to see where the wait goes. */
+@Serializable
+data class ScanTimes(
+    val waitMs: Long = 0,        // from asking (or the download finishing) to the check starting
+    val shrinkMs: Long = 0,      // making the small copy for upload
+    val uploadBytes: Long = 0,
+    val transcribeMs: Long = 0,  // upload + transcription
+    val readMs: Long = 0,        // the AI reading the transcript
+    val totalMs: Long = 0,
+)
+
 @Serializable
 data class AdScan(
     val status: AdScanStatus,
@@ -28,6 +39,7 @@ data class AdScan(
     val error: String? = null,
     val source: AdSource? = null,
     val usage: Usage? = null,
+    val times: ScanTimes? = null,
 ) {
     val totalMs: Long get() = segments.sumOf { it.endMs - it.startMs }
 }

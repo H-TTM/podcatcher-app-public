@@ -20,7 +20,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import android.content.Context
 import java.io.IOException
 
 private const val GROQ_MODEL = "whisper-large-v3-turbo"
@@ -31,13 +34,33 @@ private const val DEEPSEEK_MODEL = "deepseek-flash"
 class GroqTranscriber(private val http: OkHttpClient) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** Returns the transcript and how many minutes of audio were sent. */
-    fun transcribe(episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double?): Pair<List<TranscriptLine>, Double> {
+    data class Transcription(val lines: List<TranscriptLine>, val minutes: Double, val shrinkMs: Long, val uploadBytes: Long)
+
+    /** Returns the transcript, how many minutes of audio were sent, and how long making the small copy took. */
+    suspend fun transcribe(context: Context, episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double?): Transcription {
         val length = CachedAudio.length(cache, episode.audioUrl)
         if (length <= 0) throw AdDetectionException("Episode isn't fully downloaded")
         val minutes = (audioSec ?: 0.0) / 60
+        // Upload a small mono copy when the phone can make one; it's a fraction of the original's size.
+        val started = System.currentTimeMillis()
+        val small = runCatching { SmallAudio.make(context, cache, episode.audioUrl) }.getOrNull()
+        val shrinkMs = System.currentTimeMillis() - started
+        if (small != null) {
+            try {
+                val body = small.asRequestBody("audio/mp4".toMediaType())
+                return Transcription(post(body, "episode.m4a", key, 0.0), minutes, shrinkMs, small.length())
+            } catch (_: TooLarge) {
+                // Very long episodes; fall through to sending the original in pieces.
+            } finally {
+                small.delete()
+            }
+        }
+        return Transcription(original(episode, cache, key, audioSec, length), minutes, shrinkMs, length)
+    }
+
+    private fun original(episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double?, length: Long): List<TranscriptLine> {
         try {
-            return send(episode, cache, key, 0, length, 0.0) to minutes
+            return send(episode, cache, key, 0, length, 0.0)
         } catch (e: TooLarge) {
             // Groq's free tier takes smaller files than paid accounts. MP3 can be cut at any byte
             // (each frame stands alone), so send it in pieces and shift each piece's timings.
@@ -53,7 +76,7 @@ class GroqTranscriber(private val http: OkHttpClient) {
                 lines += send(episode, cache, key, position, size, offsetSec)
                 position += size
             }
-            return lines to minutes
+            return lines
         }
     }
 
@@ -62,11 +85,15 @@ class GroqTranscriber(private val http: OkHttpClient) {
     private fun send(episode: EpisodeEntity, cache: Cache, key: String, position: Long, size: Long, offsetSec: Double): List<TranscriptLine> {
         val mime = CachedAudio.mimeType(episode.audioUrl)
         val ext = when (mime) { "audio/mp4" -> "m4a"; "audio/ogg" -> "ogg"; "audio/wav" -> "wav"; else -> "mp3" }
+        return post(CachedAudio.requestBody(cache, episode.audioUrl, size, mime, position), "episode.$ext", key, offsetSec)
+    }
+
+    private fun post(file: RequestBody, fileName: String, key: String, offsetSec: Double): List<TranscriptLine> {
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("model", GROQ_MODEL)
             .addFormDataPart("response_format", "verbose_json")
             .addFormDataPart("timestamp_granularities[]", "segment")
-            .addFormDataPart("file", "episode.$ext", CachedAudio.requestBody(cache, episode.audioUrl, size, mime, position))
+            .addFormDataPart("file", fileName, file)
             .build()
         val request = Request.Builder()
             .url("https://api.groq.com/openai/v1/audio/transcriptions")

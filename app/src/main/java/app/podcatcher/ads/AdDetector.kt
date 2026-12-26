@@ -47,7 +47,7 @@ class AdDetectionException(message: String) : Exception(message)
  * Finds ads in a downloaded episode and returns their start and end times.
  */
 @OptIn(UnstableApi::class)
-class AdDetector(private val http: OkHttpClient) {
+class AdDetector(private val context: android.content.Context, private val http: OkHttpClient) {
     private val json = Json { ignoreUnknownKeys = true }
     private val longHttp = http.newBuilder()
         .writeTimeout(15, TimeUnit.MINUTES)
@@ -55,7 +55,7 @@ class AdDetector(private val http: OkHttpClient) {
         .callTimeout(20, TimeUnit.MINUTES)
         .build()
 
-    data class Result(val segments: List<AdSegment>, val source: AdSource, val usage: Usage)
+    data class Result(val segments: List<AdSegment>, val source: AdSource, val usage: Usage, val times: ScanTimes = ScanTimes())
 
     data class Keys(val groq: String, val deepseek: String, val deepgram: String, val anthropic: String)
 
@@ -87,11 +87,15 @@ class AdDetector(private val http: OkHttpClient) {
                     if (keys.groq.isBlank() || keys.deepseek.isBlank()) {
                         throw AdDetectionException("Add your Groq and DeepSeek keys in Settings")
                     }
-                    val (lines, minutes) = groq.transcribe(episode, cache, keys.groq, audioSec)
-                    val transcription = Usage(audioMinutes = minutes, costUsd = minutes * Prices.GROQ_PER_MINUTE)
-                    if (lines.isEmpty()) return@withContext Result(emptyList(), AdSource.GROQ, transcription)
+                    val t0 = System.currentTimeMillis()
+                    val t = groq.transcribe(context, episode, cache, keys.groq, audioSec)
+                    val t1 = System.currentTimeMillis()
+                    val lines = t.lines
+                    val transcription = Usage(audioMinutes = t.minutes, costUsd = t.minutes * Prices.GROQ_PER_MINUTE)
+                    val times = ScanTimes(shrinkMs = t.shrinkMs, uploadBytes = t.uploadBytes, transcribeMs = t1 - t0 - t.shrinkMs)
+                    if (lines.isEmpty()) return@withContext Result(emptyList(), AdSource.GROQ, transcription, times)
                     val (segments, usage) = findAds(episode, lines, Reader.DEEPSEEK, keys)
-                    Result(segments, AdSource.GROQ, transcription + usage)
+                    Result(segments, AdSource.GROQ, transcription + usage, times.copy(readMs = System.currentTimeMillis() - t1))
                 }
                 AdProvider.DEEPGRAM_CLAUDE -> {
                     if (keys.deepgram.isBlank() || keys.anthropic.isBlank()) {

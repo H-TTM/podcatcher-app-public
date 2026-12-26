@@ -130,6 +130,14 @@ fun EpisodeScreen(
                         Text(if (scan?.status == AdScanStatus.DONE) "Check again" else "Check for ads")
                     }
                 }
+                scan?.times?.takeIf { scan.status == AdScanStatus.DONE && it.totalMs > 0 }?.let { t ->
+                    Text(
+                        scanTimesText(t),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
             }
             if (ep.transcriptUrl != null) TranscriptTag(Modifier.padding(start = 16.dp, top = 8.dp))
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
@@ -138,4 +146,20 @@ fun EpisodeScreen(
             }
         }
     }
+}
+
+private fun secs(ms: Long): String {
+    val s = (ms + 500) / 1000
+    return if (s < 60) "${s}s" else "${s / 60}m ${s % 60}s"
+}
+
+/** E.g. "Ready in 1m 12s: waited 2s · shrank 9s · sent 7.1 MB and transcribed 40s · found ads 21s". */
+private fun scanTimesText(t: app.podcatcher.ads.ScanTimes): String = buildString {
+    append("Ready in ").append(secs(t.totalMs)).append(": ")
+    val parts = mutableListOf<String>()
+    if (t.waitMs >= 1000) parts += "waited ${secs(t.waitMs)}"
+    if (t.shrinkMs > 0) parts += "shrank ${secs(t.shrinkMs)}"
+    if (t.transcribeMs > 0) parts += (if (t.uploadBytes > 0) "sent %.1f MB, transcribed ".format(t.uploadBytes / 1e6) else "transcribed ") + secs(t.transcribeMs)
+    if (t.readMs > 0) parts += "found ads ${secs(t.readMs)}"
+    append(parts.joinToString(" · "))
 }

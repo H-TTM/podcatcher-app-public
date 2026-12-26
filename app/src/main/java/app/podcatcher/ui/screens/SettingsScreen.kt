@@ -95,7 +95,7 @@ fun SettingsScreen(
                 adSkip, settings::setAdSkipEnabled,
             )
             if (adSkip) {
-                SwitchRow("Only on Wi-Fi", "Uploading an episode uses about 50 MB of data.", adWifiOnly, settings::setAdWifiOnly)
+                SwitchRow("Only on Wi-Fi", "Each check uploads a small copy of the episode, about 7 MB for 30 minutes. With this on, checks wait until you are on Wi-Fi.", adWifiOnly, settings::setAdWifiOnly)
                 UsageCard(usage)
                 Text("Checked by", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
                 ProviderOption(

@@ -10,6 +10,11 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.ForegroundInfo
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import androidx.core.app.NotificationCompat
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -75,7 +80,9 @@ class AdScanner(
         prefs.edit().putBoolean(id, true).apply()
         store.set(id, AdScan(AdScanStatus.WAITING))
         val request = OneTimeWorkRequestBuilder<AdScanWorker>()
-            .setInputData(workDataOf(AdScanWorker.KEY_ID to id))
+            .setInputData(workDataOf(AdScanWorker.KEY_ID to id, AdScanWorker.KEY_ASKED_AT to System.currentTimeMillis()))
+            // Expedited: start straight away rather than when the system gets round to it.
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .setConstraints(
                 Constraints.Builder()
@@ -91,6 +98,18 @@ class AdScanner(
 
 @OptIn(UnstableApi::class)
 class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    /** Only used on Android 11 and older, where an expedited check runs with a small notification. */
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        val nm = applicationContext.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("ad_checks", "Ad checks", NotificationManager.IMPORTANCE_LOW))
+        val notification = NotificationCompat.Builder(applicationContext, "ad_checks")
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("Checking for ads")
+            .setOngoing(true)
+            .build()
+        return ForegroundInfo(4207, notification)
+    }
+
     override suspend fun doWork(): Result {
         val id = inputData.getString(KEY_ID) ?: return Result.failure()
         val app = applicationContext.appContainer
@@ -116,9 +135,16 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
 
         store.set(id, AdScan(AdScanStatus.ANALYSING))
+        val askedAt = inputData.getLong(KEY_ASKED_AT, 0)
+        val startedAt = System.currentTimeMillis()
         return try {
             val result = app.adDetector.detect(episode, media.downloadCache, app.settings.adProvider.value, scanner.keys)
-            store.set(id, AdScan(AdScanStatus.DONE, result.segments, source = result.source, usage = result.usage))
+            val now = System.currentTimeMillis()
+            val times = result.times.copy(
+                waitMs = if (askedAt > 0) startedAt - askedAt else 0,
+                totalMs = now - if (askedAt > 0) askedAt else startedAt,
+            )
+            store.set(id, AdScan(AdScanStatus.DONE, result.segments, source = result.source, usage = result.usage, times = times))
             app.usage.add(
                 CostEntry(System.currentTimeMillis(), id, episode.title, episode.podcastTitle, result.source.name, result.usage)
             )
@@ -144,5 +170,6 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
     companion object {
         const val KEY_ID = "id"
+        const val KEY_ASKED_AT = "asked_at"
     }
 }

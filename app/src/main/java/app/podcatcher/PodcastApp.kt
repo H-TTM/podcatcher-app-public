@@ -58,7 +58,7 @@ class AppContainer(private val app: Application) {
     val adStore = AdStore(app)
     val usage = UsageTracker(app)
         .also { Gbp.load(app); appScope.launch { Gbp.refresh(app, http) } }
-    val adDetector = AdDetector(http)
+    val adDetector = AdDetector(app, http)
     val adScanner = AdScanner(app, adStore, settings, credentials)
 
     // Created lazily on the main thread (DownloadManager must live on one looper).
