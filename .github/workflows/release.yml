@@ -15,9 +15,9 @@ concurrency:
 
 jobs:
   release:
-    # Releases are built and signed in the private repo for now; the public copy doesn't hold
-    # the signing key yet.
-    if: github.repository == 'H-TTM/podcatcher'
+    # Built and signed in both the private repo and its public copy, with the same key, so either
+    # repo's releases install over each other. Forks without the key are skipped.
+    if: github.repository == 'H-TTM/podcatcher' || github.repository == 'H-TTM/podcatcher-app-public'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
