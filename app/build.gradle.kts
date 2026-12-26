@@ -28,6 +28,8 @@ android {
         // CI sets these per build so each release is a newer version.
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 4
         versionName = System.getenv("VERSION_NAME") ?: "2.0"
+        // Public repo whose GitHub releases the app updates itself from.
+        buildConfigField("String", "UPDATE_REPO", "\"H-TTM/podcatcher-app\"")
         buildConfigField("String", "PODCASTINDEX_API_KEY", "\"${secret("PODCASTINDEX_API_KEY")}\"")
         buildConfigField("String", "PODCASTINDEX_API_SECRET", "\"${secret("PODCASTINDEX_API_SECRET")}\"")
     }

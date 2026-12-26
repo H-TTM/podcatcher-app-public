@@ -7,6 +7,8 @@ import android.net.Uri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.DownloadForOffline
@@ -61,6 +63,30 @@ private val baseTabs = listOf(
 )
 private val activityTab = Tab("activity", "Activity", Icons.AutoMirrored.Filled.QueueMusic)
 private val costsTab = Tab("costs", "Costs", Icons.Filled.Savings)
+
+/** "Update available" strip above the player; tap Update to download and install. */
+@Composable
+private fun UpdateBanner(updates: app.podcatcher.UpdateChecker, scope: kotlinx.coroutines.CoroutineScope) {
+    val state by updates.state.collectAsStateWithLifecycle()
+    val (text, action) = when (val s = state) {
+        app.podcatcher.UpdateChecker.State.None -> return
+        is app.podcatcher.UpdateChecker.State.Available ->
+            "Update available: v${s.version}" to ("Update" to { scope.launch { updates.install(s.version, s.apkUrl) }; Unit })
+        is app.podcatcher.UpdateChecker.State.Downloading -> "Downloading v${s.version}… ${s.percent}%" to null
+        is app.podcatcher.UpdateChecker.State.Failed ->
+            "Update failed: ${s.message}" to ("Retry" to { scope.launch { updates.install(s.version, s.apkUrl) }; Unit })
+    }
+    androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer) {
+        androidx.compose.foundation.layout.Row(
+            androidx.compose.ui.Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            Text(text, androidx.compose.ui.Modifier.weight(1f), style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+            action?.let { (label, onClick) -> TextButton(onClick = onClick) { Text(label) } }
+            if (state is app.podcatcher.UpdateChecker.State.Available) TextButton(onClick = updates::dismiss) { Text("Later") }
+        }
+    }
+}
 
 /** Shares the eval set as a JSON file (to Drive, email, etc.). */
 private fun exportEvalSet(context: android.content.Context, json: String) =
@@ -132,6 +158,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     Scaffold(
         bottomBar = {
             Column {
+                UpdateBanner(container.updates, scope)
                 if (playerState.mediaId != null) {
                     MiniPlayer(playerState, onToggle = player::togglePlayPause, onUndoAd = player::undoAdSkip, onClick = { showNowPlaying = true })
                 }

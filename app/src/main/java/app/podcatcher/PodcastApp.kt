@@ -60,6 +60,7 @@ class AppContainer(private val app: Application) {
     val usage = UsageTracker(app)
         .also { Gbp.load(app); appScope.launch { Gbp.refresh(app, http) } }
     val adDetector = AdDetector(app, http)
+    val updates = UpdateChecker(app, http).also { u -> appScope.launch { u.check() } }
     val evalSet = EvalSet(app)
     val adScanner = AdScanner(app, adStore, settings, credentials, evalSet)
         .also { usage.fillAdLengths(adStore.scans.value) }
