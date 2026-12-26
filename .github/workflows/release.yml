@@ -15,6 +15,9 @@ concurrency:
 
 jobs:
   release:
+    # Releases are built and signed in the private repo for now; the public copy doesn't hold
+    # the signing key yet.
+    if: github.repository == 'H-TTM/podcatcher'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
