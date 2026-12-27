@@ -246,6 +246,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                             downloads.values.filter { it.status == DownloadStatus.COMPLETED }.map { it.id }
                         )
                     },
+                    onCheckUpdates = container.updates::check,
                     onBack = { nav.popBackStack() },
                 ) }
             composable(

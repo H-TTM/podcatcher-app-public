@@ -1,5 +1,6 @@
 package app.podcatcher.ui.screens
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import app.podcatcher.ads.UsageTotals
 import app.podcatcher.ads.AdProvider
@@ -59,8 +60,11 @@ fun SettingsScreen(
     onImportOpml: (android.net.Uri) -> Unit,
     onExportOpml: () -> Unit,
     onAdKeysSaved: () -> Unit,
+    onCheckUpdates: suspend () -> Boolean?,
     onBack: () -> Unit,
 ) {
+    val updateScope = androidx.compose.runtime.rememberCoroutineScope()
+    var updateMessage by rememberSaveable { mutableStateOf<String?>(null) }
     val usage by usageFlow.collectAsStateWithLifecycle()
     val provider by settings.adProvider.collectAsStateWithLifecycle()
     var groqKey by rememberSaveable { mutableStateOf(credentials.groqKey) }
@@ -211,6 +215,25 @@ fun SettingsScreen(
                 enabled = key.isNotBlank() && secret.isNotBlank(),
                 modifier = Modifier.padding(top = 16.dp),
             ) { Text("Save") }
+            Text("App", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 32.dp))
+            Text(
+                "Version ${app.podcatcher.BuildConfig.VERSION_NAME}. Updates come from GitHub; when there's a new one you'll see " +
+                    "Update available at the bottom of the screen.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 24.dp)) {
+                TextButton(onClick = {
+                    updateMessage = "Checking…"
+                    updateScope.launch {
+                        updateMessage = when (onCheckUpdates()) {
+                            true -> "Update available: see the bottom of the screen"
+                            false -> "You're on the latest version"
+                            null -> "Couldn't reach GitHub. Try again later"
+                        }
+                    }
+                }) { Text("Check for updates") }
+                updateMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            }
         }
     }
 }

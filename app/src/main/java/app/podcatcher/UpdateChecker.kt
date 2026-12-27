@@ -33,8 +33,9 @@ class UpdateChecker(private val context: Context, private val http: OkHttpClient
     private val _state = MutableStateFlow<State>(State.None)
     val state: StateFlow<State> = _state.asStateFlow()
 
-    suspend fun check() {
-        if (BuildConfig.UPDATE_REPO.isBlank() || BuildConfig.DEBUG) return
+    /** Returns true if a newer version was found, false if up to date, null if GitHub couldn't be reached. */
+    suspend fun check(): Boolean? {
+        if (BuildConfig.UPDATE_REPO.isBlank() || BuildConfig.DEBUG) return false
         val latest = withContext(Dispatchers.IO) {
             runCatching {
                 val request = Request.Builder()
@@ -52,8 +53,10 @@ class UpdateChecker(private val context: Context, private val http: OkHttpClient
                     tag to apk
                 }
             }.getOrNull()
-        } ?: return
-        if (isNewer(latest.first, BuildConfig.VERSION_NAME)) _state.value = State.Available(latest.first, latest.second)
+        } ?: return null
+        val newer = isNewer(latest.first, BuildConfig.VERSION_NAME)
+        if (newer) _state.value = State.Available(latest.first, latest.second)
+        return newer
     }
 
     /** Downloads the new version, then hands it to Android's installer (which asks you to confirm). */
