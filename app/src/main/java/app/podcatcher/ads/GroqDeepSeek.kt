@@ -71,7 +71,7 @@ class GroqTranscriber(private val http: OkHttpClient) {
             }
         }
         if (canCut) {
-            return Transcription(inPieces(episode, cache, key, audioSec!!, length, progress), minutes, 0, length)
+            return Transcription(inPieces(episode, cache, key, audioSec!!, length, 0, progress), minutes, 0, length)
         }
         // Not MP3 and too big to send whole: make a small mono copy on the phone (slow, but it fits).
         val started = System.currentTimeMillis()
@@ -95,11 +95,11 @@ class GroqTranscriber(private val http: OkHttpClient) {
      * at once, and each piece's timings are shifted by where it starts.
      */
     private suspend fun inPieces(
-        episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double, length: Long, progress: OnProgress,
+        episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double, length: Long, from: Long, progress: OnProgress,
     ): List<TranscriptLine> = coroutineScope {
-        val upload = Upload(length, progress)
+        val upload = Upload(length - from, progress)
         val gate = Semaphore(PARALLEL)
-        val starts = generateSequence(0L) { it + PIECE }.takeWhile { it < length }.toList()
+        val starts = generateSequence(from) { it + PIECE }.takeWhile { it < length }.toList()
         starts.map { position ->
             async(Dispatchers.IO) {
                 gate.withPermit {
@@ -109,6 +109,19 @@ class GroqTranscriber(private val http: OkHttpClient) {
                 }
             }
         }.awaitAll().flatten().sortedBy { it.startSec }
+    }
+
+    /** The first [bytes] of an MP3 (which may still be downloading): for checking its start early. */
+    fun transcribeStart(episode: EpisodeEntity, cache: Cache, key: String, bytes: Long, progress: OnProgress): List<TranscriptLine> =
+        send(episode, cache, key, 0, bytes, 0.0, Upload(bytes, progress))
+
+    /** The rest of a downloaded MP3 after its first [from] bytes, which were transcribed early. */
+    suspend fun transcribeRest(
+        episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double, from: Long, progress: OnProgress,
+    ): List<TranscriptLine> {
+        val length = CachedAudio.length(cache, episode.audioUrl)
+        if (length <= from) return emptyList()
+        return inPieces(episode, cache, key, audioSec, length, from, progress)
     }
 
     private class TooLarge : Exception()

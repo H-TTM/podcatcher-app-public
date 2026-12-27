@@ -90,7 +90,10 @@ private data class Bucket(val start: LocalDate, val entries: List<CostEntry>, va
     val avgReadyMs: Long get() = readyTimes(entries).let { if (it.isEmpty()) 0 else it.average().toLong() }
 }
 
-private fun readyTimes(entries: List<CostEntry>) = entries.mapNotNull { e -> e.times?.totalMs?.takeIf { it > 0 } }
+/** Wait from the download finishing to ad-free listening (an early check of the start can make it 0). */
+private fun readyTimes(entries: List<CostEntry>) = entries.mapNotNull { e ->
+    e.times?.let { t -> if (t.listenMs != null) t.listenMs else t.totalMs.takeIf { it > 0 } }
+}
 
 /** "42s" or "3m 29s", for check times. */
 private fun waitText(ms: Long): String {
@@ -169,7 +172,7 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
                     Text("${waitText(ready.average().toLong())} on average", style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.SemiBold)
                     Text(
-                        "From download to ads being skipped · latest ${waitText(entries.last { (it.times?.totalMs ?: 0) > 0 }.times!!.totalMs)}" +
+                        "From download finishing to ad-free listening · latest ${waitText(ready.last())}" +
                             " · fastest ${waitText(ready.min())}",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -261,7 +264,7 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
                         val sub = listOfNotNull(
                             e.podcastTitle.takeIf { it.isNotBlank() },
                             e.adMs.takeIf { it > 0 }?.let { "${duration(it)} of ads" },
-                            e.times?.totalMs?.takeIf { it > 0 }?.let { "ready in ${waitText(it)}" },
+                            e.times?.let { t -> t.listenMs ?: t.totalMs.takeIf { it > 0 } }?.let { "ready in ${waitText(it)}" },
                         )
                         if (sub.isNotEmpty()) Text(sub.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

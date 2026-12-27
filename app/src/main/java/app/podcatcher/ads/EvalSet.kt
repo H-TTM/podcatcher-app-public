@@ -32,6 +32,17 @@ data class EvalCase(
     val transcript: List<TranscriptLine> = emptyList(),
 )
 
+/** The start of an episode checked while it was still downloading, reused by the full check. */
+@Serializable
+data class EarlyCheck(
+    val bytes: Long,             // how much of the file it covered
+    val upToSec: Double,         // and how far into the episode that is
+    val lines: List<TranscriptLine>,
+    val segments: List<AdSegment>,
+    val usage: Usage,
+    val readyAt: Long,
+)
+
 /**
  * Saved transcripts (one per checked episode, deleted with the download) and the eval set
  * (kept for good, separately from downloads). All on the device, under the app's own files.
@@ -40,6 +51,18 @@ class EvalSet(context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
     private val transcripts = File(context.filesDir, "transcripts").apply { mkdirs() }
     private val evalDir = File(context.filesDir, "eval").apply { mkdirs() }
+    private val earlyDir = File(context.filesDir, "early").apply { mkdirs() }
+
+    fun saveEarly(id: String, early: EarlyCheck) {
+        runCatching { name(earlyDir, id).writeText(json.encodeToString(EarlyCheck.serializer(), early)) }
+    }
+
+    fun early(id: String): EarlyCheck? =
+        runCatching { json.decodeFromString(EarlyCheck.serializer(), name(earlyDir, id).readText()) }.getOrNull()
+
+    fun removeEarly(id: String) {
+        name(earlyDir, id).delete()
+    }
     private val _cases = MutableStateFlow(load())
     /** Approved episodes by id. */
     val cases: StateFlow<Map<String, EvalCase>> = _cases.asStateFlow()

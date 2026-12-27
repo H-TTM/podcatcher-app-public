@@ -172,7 +172,11 @@ private fun secs(ms: Long): String {
 
 /** E.g. "Ready in 1m 12s: waited 2s · shrank 9s · sent 7.1 MB and transcribed 40s · found ads 21s". */
 private fun scanTimesText(t: app.podcatcher.ads.ScanTimes): String = buildString {
-    append("Ready in ").append(secs(t.totalMs)).append(": ")
+    val listen = t.listenMs
+    if (listen != null && listen < t.totalMs) {
+        append(if (listen < 1000) "Ad-free from the moment it downloaded" else "Ad-free listening ${secs(listen)} after download")
+        append(" (first 10 min checked early) · all done in ").append(secs(t.totalMs)).append(": ")
+    } else append("Ready in ").append(secs(t.totalMs)).append(": ")
     val parts = mutableListOf<String>()
     if (t.waitMs >= 1000) parts += "waited ${secs(t.waitMs)}"
     if (t.shrinkMs > 0) parts += "shrank ${secs(t.shrinkMs)}"

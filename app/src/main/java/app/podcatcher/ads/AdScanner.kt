@@ -57,7 +57,20 @@ class AdScanner(
     fun request(id: String) {
         prefs.edit().putBoolean(id, true).apply()
         store.set(id, AdScan(AdScanStatus.WAITING))
+        // Check the first 10 minutes while the rest downloads, so it can be played straight away.
+        if (settings.adProvider.value == AdProvider.GROQ_DEEPSEEK && isConfigured) {
+            val early = OneTimeWorkRequestBuilder<EarlyAdWorker>()
+                .setInputData(workDataOf(AdScanWorker.KEY_ID to id))
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setConstraints(networkConstraints())
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(workName(id), ExistingWorkPolicy.REPLACE, early)
+        }
     }
+
+    private fun networkConstraints() = Constraints.Builder()
+        .setRequiredNetworkType(if (settings.adWifiOnly.value) NetworkType.UNMETERED else NetworkType.CONNECTED)
+        .build()
 
     /** Called when a download finishes. */
     fun onDownloaded(id: String) {
@@ -69,6 +82,7 @@ class AdScanner(
         prefs.edit().remove(id).apply()
         store.remove(id)
         evalSet.removeTranscript(id) // an approved episode keeps its own copy in the eval set
+        evalSet.removeEarly(id)
     }
 
     /** "Skips were right": add the episode to the eval set, fetching its transcript if it wasn't kept. */
@@ -100,13 +114,10 @@ class AdScanner(
             // Expedited: start straight away rather than when the system gets round to it.
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(if (settings.adWifiOnly.value) NetworkType.UNMETERED else NetworkType.CONNECTED)
-                    .build()
-            )
+            .setConstraints(networkConstraints())
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(workName(id), ExistingWorkPolicy.KEEP, request)
+        // Runs after any early check of the start that's still going (and reuses its transcript).
+        WorkManager.getInstance(context).enqueueUniqueWork(workName(id), ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
     private fun workName(id: String) = "ad-scan:$id"
@@ -150,18 +161,29 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             return Result.failure()
         }
 
-        store.set(id, AdScan(AdScanStatus.ANALYSING))
         val askedAt = inputData.getLong(KEY_ASKED_AT, 0)
+        // Queued twice (e.g. on reopening the app while waiting)? Skip if a check finished since this was asked.
+        val done = applicationContext.getSharedPreferences("ad_done_at", Context.MODE_PRIVATE)
+        if (askedAt > 0 && done.getLong(id, 0) > askedAt && store.get(id)?.status == AdScanStatus.DONE) return Result.success()
+        // The first minutes may already have been checked while downloading: keep skipping those ads meanwhile.
+        val early = app.evalSet.early(id)
+        val earlyAds = early?.segments.orEmpty()
+        store.set(id, AdScan(AdScanStatus.ANALYSING, earlyAds, partialUpToSec = early?.upToSec))
         val startedAt = System.currentTimeMillis()
         return try {
-            val result = app.adDetector.detect(episode, media.downloadCache, app.settings.adProvider.value, scanner.keys) { p ->
-                store.set(id, AdScan(AdScanStatus.ANALYSING, progress = p))
+            val result = app.adDetector.detect(episode, media.downloadCache, app.settings.adProvider.value, scanner.keys, early) { p ->
+                store.set(id, AdScan(AdScanStatus.ANALYSING, earlyAds, partialUpToSec = early?.upToSec, progress = p))
             }
             val now = System.currentTimeMillis()
+            val totalMs = now - if (askedAt > 0) askedAt else startedAt
             val times = result.times.copy(
                 waitMs = if (askedAt > 0) startedAt - askedAt else 0,
-                totalMs = now - if (askedAt > 0) askedAt else startedAt,
+                totalMs = totalMs,
+                // With an early check, ad-free listening could start when it was ready (often before the download finished).
+                listenMs = if (early != null && askedAt > 0) (early.readyAt - askedAt).coerceAtLeast(0) else totalMs,
             )
+            app.evalSet.removeEarly(id)
+            done.edit().putLong(id, now).apply()
             store.set(id, AdScan(AdScanStatus.DONE, result.segments, source = result.source, usage = result.usage, times = times))
             app.evalSet.saveTranscript(id, result.transcript)
             app.usage.add(
@@ -218,5 +240,75 @@ class EvalTranscriptWorker(context: Context, params: WorkerParameters) : Corouti
         } catch (e: Exception) {
             if (runAttemptCount < 4) Result.retry() else Result.failure()
         }
+    }
+}
+
+/**
+ * Checks the first 10 minutes of an episode while it's still downloading, so its ads are skipped
+ * straight away; the full check later reuses this transcript. Always ends in success, because the
+ * full check is queued after it and would otherwise be cancelled too.
+ */
+@OptIn(UnstableApi::class)
+class EarlyAdWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        val nm = applicationContext.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("ad_checks", "Ad checks", NotificationManager.IMPORTANCE_LOW))
+        val notification = NotificationCompat.Builder(applicationContext, "ad_checks")
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("Checking for ads")
+            .setOngoing(true)
+            .build()
+        return ForegroundInfo(4208, notification)
+    }
+
+    override suspend fun doWork(): Result {
+        runCatching { check() }
+        return Result.success()
+    }
+
+    private suspend fun check() {
+        val id = inputData.getString(AdScanWorker.KEY_ID) ?: return
+        val app = applicationContext.appContainer
+        val media = withContext(Dispatchers.Main) { app.media }
+        val cache = media.downloadCache
+        var episode: EpisodeEntity? = app.repository.findEpisode(id)
+        val deadline = System.currentTimeMillis() + 60 * 60 * 1000L
+        var bytes: Long
+        // Wait until the first 10 minutes are on the phone.
+        while (true) {
+            if (isStopped || System.currentTimeMillis() > deadline) return
+            val download = withContext(Dispatchers.IO) { media.downloadManager.downloadIndex.getDownload(id) }
+            if (download != null) {
+                if (download.state == Download.STATE_COMPLETED || download.state == Download.STATE_FAILED ||
+                    download.state == Download.STATE_REMOVING
+                ) return // finished (the full check takes over) or abandoned
+                if (episode == null) episode = runCatching {
+                    Json { ignoreUnknownKeys = true }.decodeFromString(EpisodeEntity.serializer(), String(download.request.data))
+                }.getOrNull()
+            }
+            val ep = episode
+            if (ep != null) {
+                // Only worth it for long MP3s (which can be cut anywhere) without a transcript in the feed.
+                if (ep.transcriptUrl != null || CachedAudio.mimeType(ep.audioUrl) != "audio/mpeg" || ep.durationSec < 15 * 60) return
+                val length = CachedAudio.length(cache, ep.audioUrl).takeIf { it > 0 } ?: download?.contentLength ?: -1
+                if (length > 0) {
+                    bytes = length * EARLY_SEC / ep.durationSec
+                    if (cache.getCachedLength(ep.audioUrl, 0, bytes) >= bytes) break
+                }
+            }
+            kotlinx.coroutines.delay(2000)
+        }
+        val ep = episode ?: return
+        val early = app.adDetector.earlyCheck(ep, cache, app.adScanner.keys, bytes, EARLY_SEC.toDouble())
+        val store = app.adStore
+        if (store.get(id)?.status == AdScanStatus.DONE) return // the full check got there first
+        app.evalSet.saveEarly(id, early)
+        if (store.get(id)?.status != AdScanStatus.ANALYSING) {
+            store.set(id, AdScan(AdScanStatus.WAITING, early.segments, partialUpToSec = early.upToSec))
+        }
+    }
+
+    private companion object {
+        const val EARLY_SEC = 600L
     }
 }

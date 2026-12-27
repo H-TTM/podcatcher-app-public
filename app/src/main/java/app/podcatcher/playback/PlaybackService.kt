@@ -174,7 +174,8 @@ class PlaybackService : MediaSessionService() {
     private fun skipAdIfInOne() {
         if (!player.isPlaying || !appContainer.settings.adSkipEnabled.value) return
         val id = player.currentMediaItem?.mediaId ?: return
-        val scan = appContainer.adStore.get(id)?.takeIf { it.status == AdScanStatus.DONE } ?: return
+        // Also while the rest is still being checked: ads found in the first minutes are skipped already.
+        val scan = appContainer.adStore.get(id)?.takeIf { it.status != AdScanStatus.FAILED && it.segments.isNotEmpty() } ?: return
         val position = player.currentPosition
         val ad = scan.segments.firstOrNull {
             position >= it.startMs && position < it.endMs - 1_000 && (id to it.startMs) !in keptAds

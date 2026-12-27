@@ -37,6 +37,8 @@ data class ScanTimes(
     val uploadBytes: Long = 0,
     val transcribeMs: Long = 0,  // upload + transcription
     val readMs: Long = 0,        // the AI reading the transcript
+    /** From the download finishing to ad-free listening: the early check of the start can make this 0. */
+    val listenMs: Long? = null,
     val totalMs: Long = 0,
 )
 
@@ -48,6 +50,8 @@ data class AdScan(
     val source: AdSource? = null,
     val usage: Usage? = null,
     val times: ScanTimes? = null,
+    /** Set while only the start has been checked (seconds covered); its ads are already skipped. */
+    @kotlinx.serialization.Transient val partialUpToSec: Double? = null,
     /** Live progress while a check runs; never saved. */
     @kotlinx.serialization.Transient val progress: ScanProgress? = null,
 ) {

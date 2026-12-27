@@ -100,12 +100,20 @@ class EpisodeActions(
 )
 
 /** One-line ad scan status, e.g. "3 ads · 4 min skipped". Null when there's nothing to say. */
+private fun earlyAds(scan: AdScan) = when (val n = scan.segments.size) {
+    0 -> " (no ads so far)"
+    else -> " ($n ad${if (n == 1) "" else "s"} skipped so far)"
+}
+
 fun adStatusText(scan: AdScan?): String? = when (scan?.status) {
     null -> null
-    AdScanStatus.WAITING -> "Waiting to check for ads"
-    AdScanStatus.ANALYSING -> scan.progress?.let { p ->
-        "Checking for ads · step ${p.step} of ${p.steps}: ${p.label}" + (p.fraction?.let { " ${(it * 100).toInt()}%" } ?: "…")
-    } ?: "Checking for ads…"
+    AdScanStatus.WAITING -> scan.partialUpToSec?.let { upTo ->
+        "First ${(upTo / 60).toInt()} min ready" + earlyAds(scan) + " · checking the rest after the download"
+    } ?: "Waiting to check for ads"
+    AdScanStatus.ANALYSING -> (scan.partialUpToSec?.let { upTo -> "First ${(upTo / 60).toInt()} min ready" + earlyAds(scan) + " · " } ?: "") +
+        (scan.progress?.let { p ->
+            "Checking for ads · step ${p.step} of ${p.steps}: ${p.label}" + (p.fraction?.let { " ${(it * 100).toInt()}%" } ?: "…")
+        } ?: "Checking for ads…")
     AdScanStatus.FAILED -> "Ad check failed" + (scan.error?.let { ": $it" } ?: "")
     AdScanStatus.DONE -> (if (scan.segments.isEmpty()) "No ads found" else {
         val n = scan.segments.size

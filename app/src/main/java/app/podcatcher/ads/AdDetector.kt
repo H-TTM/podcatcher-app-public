@@ -71,7 +71,9 @@ class AdDetector(private val context: android.content.Context, private val http:
      * (free). Otherwise the chosen provider transcribes the file: Groq (open Whisper model) then
      * DeepSeek reads it, or Deepgram then Claude reads it.
      */
-    suspend fun detect(episode: EpisodeEntity, cache: Cache, provider: AdProvider, keys: Keys, progress: OnProgress = {}): Result =
+    suspend fun detect(
+        episode: EpisodeEntity, cache: Cache, provider: AdProvider, keys: Keys, early: EarlyCheck? = null, progress: OnProgress = {},
+    ): Result =
         withContext(Dispatchers.IO) {
             val audioSec = audioDurationSec(cache, episode.audioUrl)
             val reader = when {
@@ -93,11 +95,24 @@ class AdDetector(private val context: android.content.Context, private val http:
                         throw AdDetectionException("Add your Groq and DeepSeek keys in Settings")
                     }
                     val t0 = System.currentTimeMillis()
-                    val t = groq.transcribe(context, episode, cache, keys.groq, audioSec, progress)
+                    val lines: List<TranscriptLine>
+                    val transcription: Usage
+                    val times: ScanTimes
+                    if (early != null && audioSec != null) {
+                        // The start was transcribed while downloading: only the rest is sent now.
+                        val rest = groq.transcribeRest(episode, cache, keys.groq, audioSec, early.bytes, progress)
+                        lines = (early.lines + rest).sortedBy { it.startSec }
+                        val minutes = ((audioSec - early.upToSec) / 60).coerceAtLeast(0.0)
+                        transcription = early.usage + Usage(audioMinutes = minutes, costUsd = minutes * Prices.GROQ_PER_MINUTE)
+                        times = ScanTimes(uploadBytes = CachedAudio.length(cache, episode.audioUrl) - early.bytes,
+                            transcribeMs = System.currentTimeMillis() - t0)
+                    } else {
+                        val t = groq.transcribe(context, episode, cache, keys.groq, audioSec, progress)
+                        lines = t.lines
+                        transcription = Usage(audioMinutes = t.minutes, costUsd = t.minutes * Prices.GROQ_PER_MINUTE)
+                        times = ScanTimes(shrinkMs = t.shrinkMs, uploadBytes = t.uploadBytes, transcribeMs = System.currentTimeMillis() - t0 - t.shrinkMs)
+                    }
                     val t1 = System.currentTimeMillis()
-                    val lines = t.lines
-                    val transcription = Usage(audioMinutes = t.minutes, costUsd = t.minutes * Prices.GROQ_PER_MINUTE)
-                    val times = ScanTimes(shrinkMs = t.shrinkMs, uploadBytes = t.uploadBytes, transcribeMs = t1 - t0 - t.shrinkMs)
                     if (lines.isEmpty()) return@withContext Result(emptyList(), AdSource.GROQ, transcription, times)
                     progress(ScanProgress(4, 4, "Finding ads"))
                     val (segments, usage) = findAds(episode, lines, Reader.DEEPSEEK, keys)
@@ -139,6 +154,20 @@ class AdDetector(private val context: android.content.Context, private val http:
                 }
                 else -> throw AdDetectionException("Add a Groq or Deepgram key in Settings")
             }
+        }
+
+    /**
+     * Checks the first [bytes] of an episode that's still downloading (Groq + DeepSeek only), so
+     * its ads can be skipped straight away. [upToSec] is how far into the episode those bytes go.
+     */
+    suspend fun earlyCheck(episode: EpisodeEntity, cache: Cache, keys: Keys, bytes: Long, upToSec: Double): EarlyCheck =
+        withContext(Dispatchers.IO) {
+            val lines = groq.transcribeStart(episode, cache, keys.groq, bytes) {}
+            val minutes = upToSec / 60
+            val transcription = Usage(audioMinutes = minutes, costUsd = minutes * Prices.GROQ_PER_MINUTE)
+            if (lines.isEmpty()) return@withContext EarlyCheck(bytes, upToSec, lines, emptyList(), transcription, System.currentTimeMillis())
+            val (segments, usage) = findAds(episode, lines, Reader.DEEPSEEK, keys)
+            EarlyCheck(bytes, upToSec, lines, segments, transcription + usage, System.currentTimeMillis())
         }
 
     private enum class Reader { CLAUDE, DEEPSEEK }
