@@ -1,38 +1,60 @@
 # Podcatcher
 
-Android podcast player: Kotlin, Jetpack Compose, Media3/ExoPlayer, Room.
+An Android podcast app with optional AI ad skipping. Subscribe to podcasts, download episodes,
+listen in the background with lock-screen, car and headphone controls, and, for the episodes you
+choose, have the ads found and skipped for a few pence each.
 
-- **Search** – Podcast Index API (`/search/byterm`)
-- **Episodes** – parsed directly from each podcast's RSS feed
-- **Playback** – Media3 `MediaSessionService`: background audio, notification and lock-screen controls, headphone-unplug pause, resume position per episode
-- **Downloads** – Media3 `DownloadManager`/`DownloadService`; downloaded episodes play offline from the same cache
-- **Subscriptions** – stored locally in Room
+## Install
 
-## API credentials
+1. On your Android phone, open the [latest release](../../releases/latest) and download the `.apk` file.
+2. Open it. Android will ask you to allow installs from your browser: allow it, then tap **Install**.
+3. That's it. When a new version comes out, the app shows **Update available** at the bottom: tap
+   **Update**, then **Install**. (The first time, Android asks you to let Podcatcher install updates.)
 
-Get a free key at https://api.podcastindex.org, then add to `local.properties` (git-ignored):
+Android may warn that the app is from an unknown developer; this app isn't in the Play Store.
+From 2027 Google may also make you wait 24 hours the first time you install an app like this.
 
-```
-PODCASTINDEX_API_KEY=your_key
-PODCASTINDEX_API_SECRET=your_secret
-```
+## Set up (all optional)
 
-Environment variables with the same names also work (e.g. for CI). Note that values compiled into
-an APK can be extracted from it; this keeps them out of source control, not out of the app.
+Everything works without any accounts: search uses the Apple Podcasts directory. Keys are typed
+into **Settings** and stay on your phone.
 
-## Ad skipping
+- **Ad skipping** needs two keys, and you pay the providers directly, only for episodes you choose
+  "Download & skip ads" for. With the default providers that's roughly 2–4p per episode.
+  - **Groq** transcribes the audio: create a key at [console.groq.com/keys](https://console.groq.com/keys). The free tier is enough for most people.
+  - **DeepSeek** finds the ads in the transcript: create a key at [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys) and top up a small balance (it's prepaid, so you can't overspend).
+  - Alternatively, Deepgram + Claude Haiku can be chosen in Settings (dearer).
+- **Podcast Index** search: a free key from [api.podcastindex.org](https://api.podcastindex.org/signup).
 
-Optional, per episode: downloading asks "Download & skip ads" or "Just download". For chosen episodes
-the app transcribes the downloaded file with Groq (open Whisper model) and DeepSeek returns the ad
-segments; Deepgram + Claude Haiku is the alternative. Feeds that publish a timed transcript skip the
-transcription step. The player skips the ads and offers Undo. API keys are entered in Settings and
-stored only on the device, never in this repository. Ideas for later are in [BACKLOG.md](BACKLOG.md).
+## Features
 
-## Build & install
+- Search, subscribe, and import or export subscriptions as OPML (Settings → Subscriptions)
+- Background playback with notification, lock-screen, car and headphone controls; 30-second skips
+- Downloads for offline listening, with resume position per episode
+- Optional queue and listening history
+- Ad skipping: the app shrinks the downloaded episode, Groq transcribes it, DeepSeek marks the ads,
+  and the player jumps over them with an Undo button. Feeds that publish a timed transcript skip
+  the transcription step.
+- Costs tab: what ad checks have cost (in pounds) and how much ad time they removed, by day, week or month
+
+## How it works
+
+Kotlin, Jetpack Compose, Media3 (ExoPlayer, MediaSession, DownloadManager, Transformer), Room and
+WorkManager. Ideas for later are in [BACKLOG.md](BACKLOG.md).
+
+## Build it yourself
 
 ```
 ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
-# or with the phone connected:
-./gradlew installDebug
 ```
+
+Every push to `main` builds a signed release APK and publishes it as a GitHub release. Signing
+uses a key held in the repository secret `SIGNING_KEYSTORE_BASE64`; a fork needs its own key
+(and its own `UPDATE_REPO` in `app/build.gradle.kts`, so its app updates from the fork).
+No API keys are kept in this repository.
+
+## Licence
+
+[GNU GPL v3](LICENSE). You're free to use, change and share this app; if you share a changed
+version, it must be under the GPL too, with its source available.
