@@ -11,6 +11,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
+/** The app's accent blue, also the launcher icon's background (res/values/colors.xml). */
+val LightningBlue = Color(0xFF1E9BFF)
+
+/** Text on [LightningBlue]: a very dark navy, which reads far better on it than white. */
+val OnLightningBlue = Color(0xFF001A33)
+
 @Composable
 fun PodcatcherTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()

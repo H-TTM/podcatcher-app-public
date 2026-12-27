@@ -76,14 +76,20 @@ private fun UpdateBanner(updates: app.podcatcher.UpdateChecker, scope: kotlinx.c
         is app.podcatcher.UpdateChecker.State.Failed ->
             "Update failed: ${s.message}" to ("Retry" to { scope.launch { updates.install(s.version, s.apkUrl) }; Unit })
     }
-    androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer) {
+    androidx.compose.material3.Surface(color = LightningBlue, contentColor = OnLightningBlue) {
         androidx.compose.foundation.layout.Row(
             androidx.compose.ui.Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
         ) {
-            Text(text, androidx.compose.ui.Modifier.weight(1f), style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
-            action?.let { (label, onClick) -> TextButton(onClick = onClick) { Text(label) } }
-            if (state is app.podcatcher.UpdateChecker.State.Available) TextButton(onClick = updates::dismiss) { Text("Later") }
+            Text(text, androidx.compose.ui.Modifier.weight(1f), style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+            val buttonColors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = OnLightningBlue)
+            action?.let { (label, onClick) ->
+                TextButton(onClick = onClick, colors = buttonColors) {
+                    Text(label, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                }
+            }
+            if (state is app.podcatcher.UpdateChecker.State.Available) TextButton(onClick = updates::dismiss, colors = buttonColors) { Text("Later") }
         }
     }
 }
