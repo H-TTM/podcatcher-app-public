@@ -48,6 +48,8 @@ data class CostEntry(
     val checks: Int = 1,
     /** Length of the ads this check found. */
     val adMs: Long = 0,
+    /** How long the check took, step by step (null for older entries and transcript-only fetches). */
+    val times: ScanTimes? = null,
 )
 
 /**
@@ -76,15 +78,22 @@ class UsageTracker(context: Context) {
     @Synchronized
     fun fillAdLengths(scans: Map<String, AdScan>) {
         val list = _entries.value
-        if (list.none { it.adMs == 0L }) return
+        // The saved result is the latest check of each episode, so only that entry gets its timings.
+        val latestAt = list.filter { it.episodeId.isNotEmpty() }.groupBy { it.episodeId }.mapValues { (_, l) -> l.maxOf { it.at } }
+        if (list.none { it.adMs == 0L || (it.times == null && latestAt[it.episodeId] == it.at) }) return
         val logged = list.map { it.episodeId }.toSet()
         val unlogged = scans.filter { (id, s) -> id !in logged && s.status == AdScanStatus.DONE }.values.sumOf { it.totalMs }
         val filled = list.map { e ->
-            when {
+            val scan = scans[e.episodeId]?.takeIf { it.status == AdScanStatus.DONE }
+            var f = when {
                 e.adMs > 0 -> e
                 e.episodeId.isEmpty() -> e.copy(adMs = unlogged)
-                else -> scans[e.episodeId]?.takeIf { it.status == AdScanStatus.DONE }?.let { e.copy(adMs = it.totalMs) } ?: e
+                else -> scan?.let { e.copy(adMs = it.totalMs) } ?: e
             }
+            if (f.times == null && e.source != "EVAL_TRANSCRIPT" && latestAt[e.episodeId] == e.at) {
+                scan?.times?.takeIf { it.totalMs > 0 }?.let { f = f.copy(times = it) }
+            }
+            f
         }
         if (filled == list) return
         file.writeText(filled.joinToString("") { json.encodeToString(CostEntry.serializer(), it) + "\n" })

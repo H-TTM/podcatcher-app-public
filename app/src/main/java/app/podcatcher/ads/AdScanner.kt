@@ -166,7 +166,7 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             app.evalSet.saveTranscript(id, result.transcript)
             app.usage.add(
                 CostEntry(System.currentTimeMillis(), id, episode.title, episode.podcastTitle, result.source.name, result.usage,
-                    adMs = result.segments.sumOf { it.endMs - it.startMs })
+                    adMs = result.segments.sumOf { it.endMs - it.startMs }, times = times)
             )
             Result.success()
         } catch (e: AdDetectionException) {

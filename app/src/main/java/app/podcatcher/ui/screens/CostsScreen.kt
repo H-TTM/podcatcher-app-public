@@ -86,7 +86,19 @@ private data class Bucket(val start: LocalDate, val entries: List<CostEntry>, va
     val cost get() = entries.sumOf { it.usage.costUsd }
     val checks get() = entries.sumOf { it.checks }
     val adMs get() = entries.sumOf(saved)
+    /** Average time from asking to ads being skipped, over checks that recorded it. */
+    val avgReadyMs: Long get() = readyTimes(entries).let { if (it.isEmpty()) 0 else it.average().toLong() }
 }
+
+private fun readyTimes(entries: List<CostEntry>) = entries.mapNotNull { e -> e.times?.totalMs?.takeIf { it > 0 } }
+
+/** "42s" or "3m 29s", for check times. */
+private fun waitText(ms: Long): String {
+    val s = (ms + 500) / 1000
+    return if (s < 60) "${s}s" else "${s / 60}m ${s % 60}s"
+}
+
+private enum class Metric(val label: String) { COST("Cost"), TIME("Time to skip ads") }
 
 /** Ad time to count for each entry: an episode checked again only counts its latest check. */
 private fun savedTime(entries: List<CostEntry>): (CostEntry) -> Long {
@@ -111,6 +123,7 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
     val entries by entriesFlow.collectAsStateWithLifecycle()
     var period by rememberSaveable { mutableStateOf(Period.WEEK) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) } // ISO start date of the chosen period
+    var metric by rememberSaveable { mutableStateOf(Metric.COST) }
     val zone = remember { ZoneId.systemDefault() }
 
     val saved = remember(entries) { savedTime(entries) }
@@ -149,6 +162,18 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
                     else "$n check${if (n == 1) "" else "s"} · about ${money(total / n)} each",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val ready = readyTimes(entries)
+                if (ready.isNotEmpty()) {
+                    HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                    Text("Time to skip ads", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${waitText(ready.average().toLong())} on average", style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "From download to ads being skipped · latest ${waitText(entries.last { (it.times?.totalMs ?: 0) > 0 }.times!!.totalMs)}" +
+                            " · fastest ${waitText(ready.min())}",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (totalAdMs > 0) {
                     HorizontalDivider(Modifier.padding(vertical = 12.dp))
                     Text("Ads removed", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -168,7 +193,15 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
                 }
             }
             Spacer(Modifier.height(16.dp))
-            CostChart(chart, period, chosen?.start) { start ->
+            Row(Modifier.padding(bottom = 8.dp)) {
+                Metric.entries.forEach { m ->
+                    androidx.compose.material3.FilterChip(
+                        selected = metric == m, onClick = { metric = m }, label = { Text(m.label) },
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
+                }
+            }
+            CostChart(chart, period, chosen?.start, metric) { start ->
                 selected = if (chosen?.start == start) null else start.toString()
             }
             Spacer(Modifier.height(16.dp))
@@ -179,12 +212,32 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
                 Text("By ${period.label.lowercase().dropLast(1)}", style = MaterialTheme.typography.titleMedium)
                 Text("Tap a bar or a row to see its episodes.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TableHeader(listOf("Period", "Checks", "Ads", "Cost"))
+                TableHeader(listOf("Period", "Checks", if (metric == Metric.TIME) "Avg time" else "Ads", "Cost"))
             }
             if (buckets.isEmpty()) item { EmptyRow() }
             items(buckets, key = { it.start.toString() }) { b ->
-                TableRow(listOf(period.title(b.start), b.checks.toString(), if (b.adMs > 0) duration(b.adMs) else "–", money(b.cost))) {
+                val third = if (metric == Metric.TIME) b.avgReadyMs.takeIf { it > 0 }?.let(::waitText) ?: "–"
+                    else if (b.adMs > 0) duration(b.adMs) else "–"
+                TableRow(listOf(period.title(b.start), b.checks.toString(), third, money(b.cost))) {
                     selected = b.start.toString()
+                }
+            }
+            val podcasts = entries.filter { it.podcastTitle.isNotBlank() }.groupBy { it.podcastTitle }
+                .map { (name, list) -> Triple(name, list, readyTimes(list)) }
+                .sortedByDescending { (_, list, _) -> list.size }
+            if (podcasts.isNotEmpty()) {
+                item {
+                    Text("By podcast", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 24.dp))
+                    Text("Average time from download to ads being skipped, and average cost, per check.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TableHeader(listOf("Podcast", "Checks", "Avg time", "Avg cost"))
+                }
+                items(podcasts, key = { "podcast:${it.first}" }) { (name, list, ready) ->
+                    TableRow(listOf(
+                        name, list.sumOf { it.checks }.toString(),
+                        if (ready.isEmpty()) "–" else waitText(ready.average().toLong()),
+                        money(list.sumOf { it.usage.costUsd } / list.sumOf { it.checks }.coerceAtLeast(1)),
+                    )) {}
                 }
             }
         } else {
@@ -205,7 +258,11 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(e.episodeTitle, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        val sub = listOfNotNull(e.podcastTitle.takeIf { it.isNotBlank() }, e.adMs.takeIf { it > 0 }?.let { "${duration(it)} of ads" })
+                        val sub = listOfNotNull(
+                            e.podcastTitle.takeIf { it.isNotBlank() },
+                            e.adMs.takeIf { it > 0 }?.let { "${duration(it)} of ads" },
+                            e.times?.totalMs?.takeIf { it > 0 }?.let { "ready in ${waitText(it)}" },
+                        )
                         if (sub.isNotEmpty()) Text(sub.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -220,12 +277,16 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
 }
 
 @Composable
-private fun CostChart(bars: List<Bucket>, period: Period, selected: LocalDate?, onSelect: (LocalDate) -> Unit) {
-    val max = bars.maxOfOrNull { it.cost }?.takeIf { it > 0 } ?: 0.01
+private fun CostChart(bars: List<Bucket>, period: Period, selected: LocalDate?, metric: Metric, onSelect: (LocalDate) -> Unit) {
+    val value: (Bucket) -> Double = { b -> if (metric == Metric.COST) b.cost else b.avgReadyMs.toDouble() }
+    val max = bars.maxOfOrNull(value)?.takeIf { it > 0 } ?: 0.01
     val barColor = MaterialTheme.colorScheme.primary
     val dimColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
     val track = MaterialTheme.colorScheme.surfaceVariant
-    Text("Highest: ${money(bars.maxOf { it.cost })}", style = MaterialTheme.typography.labelSmall,
+    Text(
+        if (metric == Metric.COST) "Highest: ${money(bars.maxOf { it.cost })}"
+        else "Average time to skip ads · longest ${waitText(bars.maxOf { it.avgReadyMs })}",
+        style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     Canvas(
         Modifier.fillMaxWidth().height(140.dp).padding(top = 4.dp).pointerInput(bars) {
@@ -240,7 +301,7 @@ private fun CostChart(bars: List<Bucket>, period: Period, selected: LocalDate?, 
         bars.forEachIndexed { i, b ->
             val x = i * slot + (slot - w) / 2
             drawRoundRect(track, Offset(x, 0f), Size(w, size.height), CornerRadius(6f))
-            val h = (b.cost / max).toFloat() * size.height
+            val h = (value(b) / max).toFloat() * size.height
             if (h > 0) drawRoundRect(
                 if (selected == null || selected == b.start) barColor else dimColor,
                 Offset(x, size.height - h), Size(w, h), CornerRadius(6f),
