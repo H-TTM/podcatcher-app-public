@@ -48,6 +48,7 @@ import app.podcatcher.ui.QueueButton
 import app.podcatcher.ui.formatDate
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ModalBottomSheet
@@ -242,7 +243,7 @@ private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: Epi
                 },
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                modifier = Modifier.weight(1f).alignByBaseline().padding(horizontal = 12.dp),
             )
             formatDate(ep.pubDate)?.let {
                 Text(
@@ -250,7 +251,9 @@ private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: Epi
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    modifier = Modifier.align(Alignment.Bottom),
+                    textAlign = TextAlign.End,
+                    // On the title's first line; the minimum width makes every title wrap at the same place.
+                    modifier = Modifier.alignByBaseline().widthIn(min = 80.dp),
                 )
             }
         }
