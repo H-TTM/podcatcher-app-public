@@ -6,7 +6,11 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -46,7 +50,15 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            PodcatcherTheme {
+            val themeMode by appContainer.settings.themeMode.collectAsStateWithLifecycle()
+            PodcatcherTheme(themeMode) {
+                // Keep the clock and battery icons readable when the app's theme differs from the phone's.
+                val dark = LocalDarkTheme.current
+                LaunchedEffect(dark) {
+                    val clear = android.graphics.Color.TRANSPARENT
+                    val style = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+                    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                }
                 AppRoot(appContainer, player)
             }
         }

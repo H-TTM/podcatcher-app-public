@@ -6,9 +6,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Light or dark: follow the phone, or stay on one. */
+enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
+
 /** User preferences stored on the device. */
 class AppSettings(context: Context) {
     private val prefs = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+
+    private val _themeMode = MutableStateFlow(
+        runCatching { ThemeMode.valueOf(prefs.getString(KEY_THEME, null)!!) }.getOrDefault(ThemeMode.SYSTEM)
+    )
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString(KEY_THEME, mode.name).apply()
+        _themeMode.value = mode
+    }
 
     private val _queueEnabled = MutableStateFlow(prefs.getBoolean(KEY_QUEUE, false))
     /** Shows the Activity tab (queue and history) and queue buttons on episodes. */
@@ -49,6 +62,7 @@ class AppSettings(context: Context) {
     }
 
     private companion object {
+        const val KEY_THEME = "theme_mode"
         const val KEY_QUEUE = "queue_enabled"
         const val KEY_AD_PROVIDER = "ad_provider"
         const val KEY_AD_SKIP = "ad_skip_enabled"

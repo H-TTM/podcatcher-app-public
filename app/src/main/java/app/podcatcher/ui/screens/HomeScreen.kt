@@ -73,7 +73,7 @@ fun HomeScreen(
         TopAppBar(
             title = {
                 // Lightning-bolt blue in dark mode, like the icon; the normal black in light mode.
-                Text("Podcatcher", color = if (androidx.compose.foundation.isSystemInDarkTheme()) app.podcatcher.ui.LightningBlue else androidx.compose.ui.graphics.Color.Unspecified)
+                Text("Podcatcher", color = if (app.podcatcher.ui.LocalDarkTheme.current) app.podcatcher.ui.LightningBlue else androidx.compose.ui.graphics.Color.Unspecified)
             },
             actions = { IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "Settings") } },
         )
