@@ -1,10 +1,7 @@
 package app.podcatcher.ui.screens
 
 import app.podcatcher.ui.TranscriptTag
-import androidx.compose.material3.TextButton
-import app.podcatcher.ads.AdScanStatus
 import app.podcatcher.playback.DownloadStatus
-import app.podcatcher.ui.adStatusText
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -117,44 +114,14 @@ fun EpisodeScreen(
                 EpisodeActionIcons(ep, ctx, actions, showGoToPodcast = true)
             }
             if (ctx.downloads[ep.id]?.status == DownloadStatus.COMPLETED) {
-                val scan = ctx.adScans[ep.id]
-                val busy = scan?.status == AdScanStatus.WAITING || scan?.status == AdScanStatus.ANALYSING
-                Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        adStatusText(scan) ?: "Not checked for ads",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (scan?.status == AdScanStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (!busy) TextButton(onClick = { actions.scanAds(ep.id) }) {
-                        Text(if (scan?.status == AdScanStatus.DONE) "Check again" else "Check for ads")
-                    }
-                }
-                app.podcatcher.ui.AdCheckProgress(scan, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                if (scan?.status == AdScanStatus.DONE) {
-                    val case = ctx.evalCases[ep.id]
-                    Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (case != null) {
-                            Text(
-                                "✓ In eval set" + if (case.transcript.isEmpty()) " · getting transcript" else "",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { actions.unapproveAds(ep.id) }) { Text("Remove") }
-                        } else {
-                            Spacer(Modifier.weight(1f))
-                            TextButton(onClick = { actions.approveAds(ep) }) { Text("Skips were right") }
-                        }
-                    }
-                }
-                scan?.times?.takeIf { scan.status == AdScanStatus.DONE && it.totalMs > 0 }?.let { t ->
-                    Text(
-                        scanTimesText(t),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                }
+                AdsCard(
+                    scan = ctx.adScans[ep.id],
+                    case = ctx.evalCases[ep.id],
+                    onCheck = { actions.scanAds(ep.id) },
+                    onConfirm = { actions.approveAds(ep) },
+                    onUnconfirm = { actions.unapproveAds(ep.id) },
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                )
             }
             if (ep.transcriptUrl != null) TranscriptTag(Modifier.padding(start = 16.dp, top = 8.dp))
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
@@ -163,24 +130,4 @@ fun EpisodeScreen(
             }
         }
     }
-}
-
-private fun secs(ms: Long): String {
-    val s = (ms + 500) / 1000
-    return if (s < 60) "${s}s" else "${s / 60}m ${s % 60}s"
-}
-
-/** E.g. "Ready in 1m 12s: waited 2s · shrank 9s · sent 7.1 MB and transcribed 40s · found ads 21s". */
-private fun scanTimesText(t: app.podcatcher.ads.ScanTimes): String = buildString {
-    val listen = t.listenMs
-    if (listen != null && listen < t.totalMs) {
-        append(if (listen < 1000) "Ad-free from the moment it downloaded" else "Ad-free listening ${secs(listen)} after download")
-        append(" (first 10 min checked early) · all done in ").append(secs(t.totalMs)).append(": ")
-    } else append("Ready in ").append(secs(t.totalMs)).append(": ")
-    val parts = mutableListOf<String>()
-    if (t.waitMs >= 1000) parts += "waited ${secs(t.waitMs)}"
-    if (t.shrinkMs > 0) parts += "shrank ${secs(t.shrinkMs)}"
-    if (t.transcribeMs > 0) parts += (if (t.uploadBytes > 0) "sent %.1f MB, transcribed ".format(t.uploadBytes / 1e6) else "transcribed ") + secs(t.transcribeMs)
-    if (t.readMs > 0) parts += "found ads ${secs(t.readMs)}"
-    append(parts.joinToString(" · "))
 }
