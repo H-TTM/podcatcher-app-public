@@ -1,5 +1,9 @@
 package app.podcatcher.ui
 
+import androidx.compose.material.icons.outlined.ArrowCircleDown
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.PauseCircle
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Subtitles
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.background
@@ -278,12 +282,24 @@ fun EpisodeActionIcons(
     showGoToPodcast: Boolean,
     extraMenuItems: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
-    val completed = ctx.states[episode.id]?.completed == true
     if (ctx.queueEnabled) QueueButton(episode, ctx, actions)
     DownloadButton(ctx.downloads[episode.id], onDownload = { actions.download(episode) }, onRemove = { actions.removeDownload(episode.id) })
+    EpisodeMenu(episode, ctx, actions, showGoToPodcast, extraMenuItems)
+}
+
+/** The ⋮ menu: mark as played, go to podcast, and any extras. */
+@Composable
+fun EpisodeMenu(
+    episode: EpisodeEntity,
+    ctx: EpisodeContext,
+    actions: EpisodeActions,
+    showGoToPodcast: Boolean = false,
+    extraMenuItems: List<Pair<String, () -> Unit>> = emptyList(),
+) {
+    val completed = ctx.states[episode.id]?.completed == true
     var menu by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More options") }
+        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More options", tint = MaterialTheme.colorScheme.primary) }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             extraMenuItems.forEach { (label, action) ->
                 DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; action() })
@@ -304,7 +320,7 @@ fun QueueButton(episode: EpisodeEntity, ctx: EpisodeContext, actions: EpisodeAct
     val queued = episode.id in ctx.queuedIds
     IconButton(onClick = { if (queued) actions.removeFromQueue(episode.id) else actions.addToQueue(episode) }) {
         if (queued) Icon(Icons.AutoMirrored.Filled.PlaylistAddCheck, "Remove from queue", tint = MaterialTheme.colorScheme.primary)
-        else Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to queue")
+        else Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to queue", tint = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -327,30 +343,31 @@ fun PlayPill(episode: EpisodeEntity, state: EpisodeStateEntity?, player: PlayerU
         durationMs > 0 -> formatMinutes(durationMs)
         else -> "Play"
     }
-    val containerColor = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
-    val contentColor = if (isCurrent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer
+    val accent = MaterialTheme.colorScheme.primary
 
     Surface(
         onClick = { if (isCurrent) actions.togglePlayPause() else actions.play(episode) },
         shape = CircleShape,
-        color = containerColor,
-        contentColor = contentColor,
+        color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (isCurrent) accent else MaterialTheme.colorScheme.outline),
     ) {
-        Row(Modifier.padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 8.dp, end = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 when {
-                    playing -> Icons.Filled.Pause
-                    completed -> Icons.Filled.Check
-                    else -> Icons.Filled.PlayArrow
+                    playing -> Icons.Outlined.PauseCircle
+                    completed -> Icons.Outlined.CheckCircle
+                    else -> Icons.Outlined.PlayCircle
                 },
                 contentDescription = if (playing) "Pause" else "Play",
-                modifier = Modifier.size(20.dp),
+                tint = accent,
+                modifier = Modifier.size(24.dp),
             )
             if (inProgress) {
                 LinearProgressIndicator(
                     progress = { (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) },
-                    color = contentColor,
-                    trackColor = contentColor.copy(alpha = 0.3f),
+                    color = accent,
+                    trackColor = accent.copy(alpha = 0.3f),
                     drawStopIndicator = {},
                     modifier = Modifier.padding(start = 8.dp).width(28.dp).height(3.dp),
                 )
@@ -364,7 +381,7 @@ fun PlayPill(episode: EpisodeEntity, state: EpisodeStateEntity?, player: PlayerU
 fun DownloadButton(item: DownloadItem?, onDownload: () -> Unit, onRemove: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     when (item?.status) {
-        null -> IconButton(onClick = onDownload) { Icon(Icons.Filled.Download, "Download") }
+        null -> IconButton(onClick = onDownload) { Icon(Icons.Outlined.ArrowCircleDown, "Download", tint = MaterialTheme.colorScheme.primary) }
         DownloadStatus.FAILED -> IconButton(onClick = onDownload) {
             Icon(Icons.Filled.ErrorOutline, "Download failed, retry", tint = MaterialTheme.colorScheme.error)
         }

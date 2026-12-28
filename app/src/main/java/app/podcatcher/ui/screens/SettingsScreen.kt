@@ -91,9 +91,9 @@ fun SettingsScreen(
         Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 24.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text("Queue & history", style = MaterialTheme.typography.titleMedium)
+                    Text("Queue", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Adds a queue button next to each download button, and an Activity tab with your queue and listening history.",
+                        "Adds an add-to-queue button to every episode. Your queue is in the Library tab.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

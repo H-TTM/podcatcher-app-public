@@ -40,10 +40,10 @@ import app.podcatcher.ui.ListenProgressBar
 
 /** Everything downloaded, newest episode first, with air date, played status and a progress bar. */
 @Composable
-fun DownloadsScreen(ctx: EpisodeContext, actions: EpisodeActions) {
+fun DownloadsScreen(ctx: EpisodeContext, actions: EpisodeActions, onBack: () -> Unit) {
     val items = ctx.downloads.values.filter { it.episode != null }.sortedByDescending { it.episode!!.pubDate }
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(title = { Text("Downloads") })
+        TopAppBar(title = { Text("Downloads") }, navigationIcon = { BackButton(onBack) })
         if (items.isEmpty()) {
             EmptyState("Nothing downloaded yet.\nTap the download button next to any episode.")
             return@Column

@@ -42,27 +42,16 @@ import app.podcatcher.ui.EpisodeActions
 import app.podcatcher.ui.DownloadButton
 import androidx.compose.ui.unit.sp
 import app.podcatcher.ui.EpisodeArtwork
-import app.podcatcher.playback.DownloadStatus
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PauseCircle
-import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RemoveDone
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import app.podcatcher.ui.EpisodeMenu
+import app.podcatcher.ui.PlayPill
 import app.podcatcher.ui.QueueButton
-import app.podcatcher.ui.formatAge
+import app.podcatcher.ui.formatDate
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
-import app.podcatcher.ui.ListenProgressBar
-import app.podcatcher.ui.episodeLength
-import app.podcatcher.ui.listenProgress
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
@@ -224,29 +213,28 @@ fun PodcastScreen(
 }
 
 /**
- * Episode row: artwork (green tick once played), then age, one-line title and length,
- * with a progress bar once started. Download and ⋮ (play / download / mark played) on the right.
+ * Episode row: artwork (green tick once played) with the title beside it and the release date on the
+ * far right, two lines of show notes, then play, queue and download, with ⋮ on the right.
  */
 @Composable
 private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: EpisodeActions) {
-    val played = ctx.states[ep.id]?.completed == true
+    val state = ctx.states[ep.id]
+    val played = state?.completed == true
     val isCurrent = ctx.player.mediaId == ep.id
-    val progress = listenProgress(ep, ctx)
-    val download = ctx.downloads[ep.id]
-    var menu by remember { mutableStateOf(false) }
+    val snippet = remember(ep.description) { ep.description?.stripHtml()?.take(300).orEmpty() }
 
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
             .clickable { actions.openEpisode(ep) }
-            .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(start = 16.dp, end = 4.dp, top = 14.dp, bottom = 4.dp),
     ) {
-        EpisodeArtwork(ep.imageUrl, 72.dp, played, corner = 8.dp)
-        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(end = 12.dp)) {
+            EpisodeArtwork(ep.imageUrl, 44.dp, played, corner = 6.dp)
             Text(
                 ep.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 20.sp),
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, lineHeight = 21.sp),
+                fontWeight = FontWeight.SemiBold,
                 color = when {
                     isCurrent -> MaterialTheme.colorScheme.primary
                     played -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -254,63 +242,36 @@ private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: Epi
                 },
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
             )
-            if (ep.transcriptUrl != null) TranscriptTag(Modifier.padding(top = 4.dp))
-            if (progress != null) ListenProgressBar(progress, Modifier.padding(top = 8.dp))
-        }
-        if (ctx.queueEnabled) QueueButton(ep, ctx, actions)
-        // Age above the play button, length below it.
-        val playing = isCurrent && ctx.player.isPlaying
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(start = 8.dp)) {
-            Text(
-                formatAge(ep.pubDate),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            IconButton(onClick = { if (isCurrent) actions.togglePlayPause() else actions.play(ep) }) {
-                Icon(
-                    if (playing) Icons.Filled.PauseCircle else Icons.Filled.PlayCircle,
-                    contentDescription = if (playing) "Pause" else "Play",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(32.dp),
-                )
-            }
-            Text(
-                episodeLength(ep, ctx).orEmpty(),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More options") }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(
-                    text = { Text(if (playing) "Pause" else "Play") },
-                    leadingIcon = { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null) },
-                    onClick = { menu = false; if (isCurrent) actions.togglePlayPause() else actions.play(ep) },
-                )
-                if (download == null || download.status == DownloadStatus.FAILED) {
-                    DropdownMenuItem(
-                        text = { Text("Download") },
-                        leadingIcon = { Icon(Icons.Filled.Download, null) },
-                        onClick = { menu = false; actions.download(ep) },
-                    )
-                } else {
-                    DropdownMenuItem(
-                        text = { Text(if (download.status == DownloadStatus.COMPLETED) "Delete download" else "Cancel download") },
-                        leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                        onClick = { menu = false; actions.removeDownload(ep.id) },
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text(if (played) "Mark as unplayed" else "Mark as played") },
-                    leadingIcon = { Icon(if (played) Icons.Filled.RemoveDone else Icons.Filled.DoneAll, null) },
-                    onClick = { menu = false; actions.setPlayed(ep, !played) },
+            formatDate(ep.pubDate)?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.align(Alignment.Bottom),
                 )
             }
         }
-        DownloadButton(download, onDownload = { actions.download(ep) }, onRemove = { actions.removeDownload(ep.id) })
+        if (snippet.isNotEmpty()) {
+            Text(
+                snippet,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 10.dp, end = 12.dp),
+            )
+        }
+        if (ep.transcriptUrl != null) TranscriptTag(Modifier.padding(top = 4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            PlayPill(ep, state, ctx.player, actions)
+            Spacer(Modifier.width(4.dp))
+            if (ctx.queueEnabled) QueueButton(ep, ctx, actions)
+            DownloadButton(ctx.downloads[ep.id], onDownload = { actions.download(ep) }, onRemove = { actions.removeDownload(ep.id) })
+            Spacer(Modifier.weight(1f))
+            EpisodeMenu(ep, ctx, actions)
         }
     }
 }

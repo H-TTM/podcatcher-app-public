@@ -10,9 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.DownloadForOffline
-import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material3.Icon
@@ -42,15 +41,17 @@ import app.podcatcher.AppContainer
 import app.podcatcher.ads.AdScanStatus
 import app.podcatcher.playback.DownloadStatus
 import app.podcatcher.data.db.EpisodeEntity
-import app.podcatcher.ui.screens.ActivityScreen
 import app.podcatcher.ui.screens.CostsScreen
 import app.podcatcher.ui.screens.DownloadsScreen
 import app.podcatcher.ui.screens.EpisodeScreen
 import app.podcatcher.ui.screens.ExploreScreen
+import app.podcatcher.ui.screens.HistoryScreen
 import app.podcatcher.ui.screens.HomeScreen
+import app.podcatcher.ui.screens.LibraryScreen
 import app.podcatcher.ui.screens.MiniPlayer
 import app.podcatcher.ui.screens.NowPlayingSheet
 import app.podcatcher.ui.screens.PodcastScreen
+import app.podcatcher.ui.screens.QueueScreen
 import app.podcatcher.ui.screens.SettingsScreen
 import kotlinx.coroutines.launch
 
@@ -58,10 +59,11 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 
 private val baseTabs = listOf(
     Tab("home", "Home", Icons.Filled.Home),
-    Tab("downloads", "Downloads", Icons.Filled.DownloadForOffline),
-    Tab("explore", "Explore", Icons.Filled.Explore),
+    Tab("explore", "Explore", Icons.Filled.Search),
+    Tab("library", "Library", Icons.Filled.VideoLibrary),
 )
-private val activityTab = Tab("activity", "Activity", Icons.AutoMirrored.Filled.QueueMusic)
+/** Pages inside Library, which keep its tab highlighted. */
+private val libraryPages = setOf("queue", "downloads", "history")
 private val costsTab = Tab("costs", "Costs", Icons.Filled.Savings)
 
 /** "Update available" strip above the player; tap Update to download and install. */
@@ -116,6 +118,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     val repo = container.repository
     val scope = container.appScope
     val nav = rememberNavController()
+    val uiScope = androidx.compose.runtime.rememberCoroutineScope() // main thread, for navigation
     val androidContext = androidx.compose.ui.platform.LocalContext.current
     var opmlStatus by rememberSaveable { mutableStateOf<String?>(null) }
     val playerState by player.state.collectAsStateWithLifecycle()
@@ -128,7 +131,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     val adScans by container.adStore.scans.collectAsStateWithLifecycle()
     val evalCases by container.evalSet.cases.collectAsStateWithLifecycle()
     val adSkipEnabled by container.settings.adSkipEnabled.collectAsStateWithLifecycle()
-    val tabs = baseTabs + listOfNotNull(activityTab.takeIf { queueEnabled }, costsTab.takeIf { adSkipEnabled })
+    val tabs = baseTabs + listOfNotNull(costsTab.takeIf { adSkipEnabled })
     val backStack by nav.currentBackStackEntryAsState()
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     // Episodes the user tapped, so the episode page opens instantly.
@@ -171,7 +174,8 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                 NavigationBar {
                     tabs.forEach { tab ->
                         NavigationBarItem(
-                            selected = backStack?.destination?.hierarchy?.any { it.route == tab.route } == true,
+                            selected = backStack?.destination?.hierarchy?.any { it.route == tab.route } == true ||
+                                (tab.route == "library" && backStack?.destination?.route in libraryPages),
                             onClick = {
                                 // Close any podcast / episode / settings pages first, so a tab
                                 // always lands on its own top-level screen.
@@ -209,14 +213,26 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                 )
             }
             composable("explore") { ExploreScreen(repo, openPodcast) }
-            composable("activity") {
-                ActivityScreen(
-                    queue, ctx, actions,
-                    onMoveInQueue = { id, delta -> scope.launch { repo.moveInQueue(id, delta) } },
-                    onClearHistory = { scope.launch { repo.clearHistory() } },
+            composable("library") {
+                LibraryScreen(
+                    queue, ctx,
+                    onOpenQueue = { nav.navigate("queue") { launchSingleTop = true } },
+                    onOpenDownloads = { nav.navigate("downloads") { launchSingleTop = true } },
+                    onOpenHistory = { nav.navigate("history") { launchSingleTop = true } },
                 )
             }
-            composable("downloads") { DownloadsScreen(ctx, actions) }
+            composable("queue") {
+                QueueScreen(
+                    queue, ctx, actions,
+                    onMoveInQueue = { id, delta -> scope.launch { repo.moveInQueue(id, delta) } },
+                    onTurnOn = { container.settings.setQueueEnabled(true) },
+                    onBack = { nav.popBackStack() },
+                )
+            }
+            composable("history") {
+                HistoryScreen(ctx, actions, onClear = { scope.launch { repo.clearHistory() } }, onBack = { nav.popBackStack() })
+            }
+            composable("downloads") { DownloadsScreen(ctx, actions, onBack = { nav.popBackStack() }) }
             composable("costs") { CostsScreen(container.usage.entries) }
             composable("settings") { SettingsScreen(
                     container.credentials, container.settings,
@@ -276,6 +292,20 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
         NowPlayingSheet(
             playerState, player,
             ads = adScans[playerState.mediaId]?.takeIf { it.status == AdScanStatus.DONE }?.segments.orEmpty(),
+            onOpenQueue = if (queueEnabled) ({
+                showNowPlaying = false
+                nav.navigate("queue") { launchSingleTop = true }
+            }) else null,
+            onOpenEpisode = {
+                val id = playerState.mediaId
+                showNowPlaying = false
+                uiScope.launch { id?.let { repo.findEpisode(it) }?.let(actions.openEpisode) }
+            },
+            onOpenPodcast = {
+                val id = playerState.mediaId
+                showNowPlaying = false
+                uiScope.launch { id?.let { repo.findEpisode(it) }?.let { openPodcast(it.feedUrl) } }
+            },
             onDismiss = { showNowPlaying = false },
         )
     }
