@@ -6,6 +6,20 @@ background with lock-screen, car and headphone controls. No account needed.
 One optional extra: add your own AI keys and it can find and skip the ads, in the episodes you
 choose, for a few pence each.
 
+<p align="center">
+  <a href="docs/images/1-home.png"><img src="docs/images/1-home.png" width="200" alt="All your podcasts in one place"></a>
+  <a href="docs/images/2-latest.png"><img src="docs/images/2-latest.png" width="200" alt="Or see the latest episodes first"></a>
+  <a href="docs/images/3-explore.png"><img src="docs/images/3-explore.png" width="200" alt="Search, or browse by category"></a>
+  <a href="docs/images/4-downloads.png"><img src="docs/images/4-downloads.png" width="200" alt="Download to listen offline"></a>
+</p>
+<p align="center">
+  <a href="docs/images/5-ask.png"><img src="docs/images/5-ask.png" width="200" alt="Let AI skip the ads in your downloads"></a>
+  <a href="docs/images/6-skip.png"><img src="docs/images/6-skip.png" width="200" alt="It jumps straight over them"></a>
+  <a href="docs/images/7-costs.png"><img src="docs/images/7-costs.png" width="200" alt="Keep track of what it costs"></a>
+</p>
+
+<sub>The podcasts shown are made up.</sub>
+
 ## Install
 
 1. On your Android phone, open the [latest release](../../releases/latest) and download the `.apk` file.
