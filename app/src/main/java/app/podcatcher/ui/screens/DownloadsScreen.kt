@@ -33,7 +33,7 @@ import app.podcatcher.ui.EpisodeArtwork
 import app.podcatcher.ui.EpisodeActions
 import app.podcatcher.ui.EpisodeContext
 import app.podcatcher.ui.formatMinutes
-import app.podcatcher.ui.adStatusText
+import app.podcatcher.ui.rememberAdStatus
 import app.podcatcher.ui.formatDate
 import app.podcatcher.ui.listenProgress
 import app.podcatcher.ui.ListenProgressBar
@@ -82,7 +82,7 @@ fun DownloadsScreen(ctx: EpisodeContext, actions: EpisodeActions, onBack: () -> 
                             overflow = TextOverflow.Ellipsis,
                         )
                         listenProgress(ep, ctx)?.let { ListenProgressBar(it, Modifier.padding(top = 6.dp)) }
-                        adStatusText(ctx.adScans[ep.id])?.let {
+                        rememberAdStatus(ctx.adScans[ep.id], item.status == DownloadStatus.COMPLETED)?.let {
                             Text(
                                 it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),

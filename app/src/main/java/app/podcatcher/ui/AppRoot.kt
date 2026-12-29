@@ -158,7 +158,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                 nav.navigate("episode/${Uri.encode(ep.id)}")
             },
             openPodcast = openPodcast,
-            scanAds = container.adScanner::enqueue,
+            scanAds = container.adScanner::checkNow,
             approveAds = container.adScanner::approve,
             unapproveAds = container.evalSet::remove,
         )

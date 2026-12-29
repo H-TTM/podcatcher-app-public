@@ -54,6 +54,10 @@ data class AdScan(
     @kotlinx.serialization.Transient val partialUpToSec: Double? = null,
     /** Live progress while a check runs; never saved. */
     @kotlinx.serialization.Transient val progress: ScanProgress? = null,
+    /** While waiting: the check only runs on Wi-Fi. */
+    @kotlinx.serialization.Transient val needsWifi: Boolean = false,
+    /** While waiting after a failed attempt: roughly when it tries again ([error] says what went wrong). */
+    @kotlinx.serialization.Transient val retryAtMs: Long? = null,
 ) {
     val totalMs: Long get() = segments.sumOf { it.endMs - it.startMs }
 }

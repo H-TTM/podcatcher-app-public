@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
         // Scan any downloaded episodes that haven't been checked for ads yet.
         val container = appContainer
         lifecycleScope.launch {
-            combine(container.downloads.items, container.settings.adSkipEnabled) { items, _ ->
+            combine(container.downloads.items, container.settings.adSkipEnabled, container.settings.adWifiOnly) { items, _, _ ->
                 items.values.filter { it.status == DownloadStatus.COMPLETED }.map { it.id }
             }.collect { container.adScanner.scanMissing(it) }
         }

@@ -117,7 +117,7 @@ fun EpisodeScreen(
                 AdsCard(
                     scan = ctx.adScans[ep.id],
                     case = ctx.evalCases[ep.id],
-                    onCheck = { actions.scanAds(ep.id) },
+                    onCheck = { anyNetwork -> actions.scanAds(ep.id, anyNetwork) },
                     onConfirm = { actions.approveAds(ep) },
                     onUnconfirm = { actions.unapproveAds(ep.id) },
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),

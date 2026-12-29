@@ -22,10 +22,12 @@ import app.podcatcher.appContainer
 import app.podcatcher.data.ApiCredentials
 import app.podcatcher.data.AppSettings
 import app.podcatcher.data.db.EpisodeEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -51,35 +53,44 @@ class AdScanner(
             AdProvider.DEEPGRAM_CLAUDE -> credentials.deepgramKey.isNotBlank() && credentials.anthropicKey.isNotBlank()
         }
 
+    /** Checks queued since the app started, with the Wi-Fi setting they were queued under. */
+    private val queued = ConcurrentHashMap<String, Boolean>()
+    /** Episodes whose early check of the start was queued since the app started. */
+    private val earlyQueued: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     private fun isRequested(id: String) = prefs.getBoolean(id, false)
 
     /** "Download & skip ads": remember the choice so the check runs once the download finishes. */
     fun request(id: String) {
         prefs.edit().putBoolean(id, true).apply()
-        store.set(id, AdScan(AdScanStatus.WAITING))
+        queued.remove(id)
+        store.set(id, AdScan(AdScanStatus.WAITING, needsWifi = settings.adWifiOnly.value))
         // Check the first 10 minutes while the rest downloads, so it can be played straight away.
         if (settings.adProvider.value == AdProvider.GROQ_DEEPSEEK && isConfigured) {
             val early = OneTimeWorkRequestBuilder<EarlyAdWorker>()
                 .setInputData(workDataOf(AdScanWorker.KEY_ID to id))
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .setConstraints(networkConstraints())
+                .setConstraints(networkConstraints(settings.adWifiOnly.value))
                 .build()
+            earlyQueued += id
             WorkManager.getInstance(context).enqueueUniqueWork(workName(id), ExistingWorkPolicy.REPLACE, early)
         }
     }
 
-    private fun networkConstraints() = Constraints.Builder()
-        .setRequiredNetworkType(if (settings.adWifiOnly.value) NetworkType.UNMETERED else NetworkType.CONNECTED)
+    private fun networkConstraints(wifiOnly: Boolean) = Constraints.Builder()
+        .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
         .build()
 
     /** Called when a download finishes. */
     fun onDownloaded(id: String) {
-        if (isRequested(id) && store.get(id)?.status != AdScanStatus.DONE) enqueue(id)
+        if (isRequested(id) && !queued.containsKey(id) && store.get(id)?.status != AdScanStatus.DONE) enqueue(id, replace = false)
     }
 
     fun onRemoved(id: String) {
         WorkManager.getInstance(context).cancelUniqueWork(workName(id))
         prefs.edit().remove(id).apply()
+        queued.remove(id)
+        earlyQueued.remove(id)
         store.remove(id)
         evalSet.removeTranscript(id) // an approved episode keeps its own copy in the eval set
         evalSet.removeEarly(id)
@@ -99,28 +110,62 @@ class AdScanner(
         }
     }
 
-    /** Picks up requested episodes whose check never ran, e.g. after the keys are first added. */
+    /**
+     * Picks up requested episodes whose check never ran, e.g. after the keys are first added. When the
+     * app is opened afresh this also replaces a check left waiting to retry, so it runs straight away.
+     * Checks already queued since then are left alone unless the Wi-Fi setting has changed.
+     */
     fun scanMissing(downloadedIds: Collection<String>) {
         downloadedIds.filter { isRequested(it) && store.get(it)?.status.let { s -> s == null || s == AdScanStatus.WAITING } }
-            .forEach(::enqueue)
+            .filter { queued[it] != settings.adWifiOnly.value }
+            .forEach { enqueue(it, replace = queued.containsKey(it) || it !in earlyQueued) }
     }
 
-    /** Check (or re-check) one downloaded episode now. */
-    fun enqueue(id: String) {
+    /**
+     * "Check for ads", "Check now", "Check again": check one downloaded episode now, instead of any
+     * check still waiting. [anyNetwork] allows mobile data for this check whatever the setting says.
+     */
+    fun checkNow(id: String, anyNetwork: Boolean) = enqueue(id, replace = true, anyNetwork = anyNetwork)
+
+    private fun enqueue(id: String, replace: Boolean, anyNetwork: Boolean = false) {
+        val wifiOnly = settings.adWifiOnly.value && !anyNetwork
+        queued[id] = settings.adWifiOnly.value
         prefs.edit().putBoolean(id, true).apply()
-        store.set(id, AdScan(AdScanStatus.WAITING))
+        // Ads already found in the first minutes keep being skipped meanwhile.
+        val early = store.get(id)?.takeIf { it.status == AdScanStatus.WAITING && it.partialUpToSec != null }
+        store.set(id, AdScan(AdScanStatus.WAITING, early?.segments.orEmpty(), partialUpToSec = early?.partialUpToSec, needsWifi = wifiOnly))
         val request = OneTimeWorkRequestBuilder<AdScanWorker>()
-            .setInputData(workDataOf(AdScanWorker.KEY_ID to id, AdScanWorker.KEY_ASKED_AT to System.currentTimeMillis()))
+            .setInputData(workDataOf(AdScanWorker.KEY_ID to id, AdScanWorker.KEY_ASKED_AT to System.currentTimeMillis(), AdScanWorker.KEY_WIFI to wifiOnly))
             // Expedited: start straight away rather than when the system gets round to it.
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
-            .setConstraints(networkConstraints())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, FIRST_RETRY_MS, TimeUnit.MILLISECONDS)
+            .setConstraints(networkConstraints(wifiOnly))
             .build()
-        // Runs after any early check of the start that's still going (and reuses its transcript).
-        WorkManager.getInstance(context).enqueueUniqueWork(workName(id), ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        // Unless replacing, runs after any early check of the start that's still going (and reuses its transcript).
+        val policy = if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE
+        WorkManager.getInstance(context).enqueueUniqueWork(workName(id), policy, request)
     }
 
     private fun workName(id: String) = "ad-scan:$id"
+
+    companion object {
+        /** Wait before the first retry; WorkManager doubles it each time. */
+        const val FIRST_RETRY_MS = 60_000L
+
+        /** What to show while waiting to retry after [e]; [attempt] counts from 0. */
+        fun waitingToRetry(e: Exception, attempt: Int, now: Long, needsWifi: Boolean, early: EarlyCheck?): AdScan {
+            val message = e.message.orEmpty()
+            val reason = when {
+                listOf("Groq", "DeepSeek", "Deepgram").any { message.startsWith(it) } -> message
+                e is IOException -> "Connection problem"
+                else -> "Something went wrong"
+            }
+            return AdScan(
+                AdScanStatus.WAITING, early?.segments.orEmpty(), error = reason, partialUpToSec = early?.upToSec,
+                needsWifi = needsWifi, retryAtMs = now + (FIRST_RETRY_MS shl attempt),
+            )
+        }
+    }
 }
 
 @OptIn(UnstableApi::class)
@@ -161,6 +206,7 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             return Result.failure()
         }
 
+        val needsWifi = inputData.getBoolean(KEY_WIFI, false)
         val askedAt = inputData.getLong(KEY_ASKED_AT, 0)
         // Queued twice (e.g. on reopening the app while waiting)? Skip if a check finished since this was asked.
         val done = applicationContext.getSharedPreferences("ad_done_at", Context.MODE_PRIVATE)
@@ -191,6 +237,12 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     adMs = result.segments.sumOf { it.endMs - it.startMs }, times = times)
             )
             Result.success()
+        } catch (e: CancellationException) {
+            // Stopped by Android (say Wi-Fi dropped; it restarts by itself), or the download was deleted.
+            if (store.get(id)?.status == AdScanStatus.ANALYSING) {
+                store.set(id, AdScan(AdScanStatus.WAITING, earlyAds, partialUpToSec = early?.upToSec, needsWifi = needsWifi))
+            }
+            throw e
         } catch (e: AdDetectionException) {
             store.set(id, AdScan(AdScanStatus.FAILED, error = e.message))
             Result.failure()
@@ -201,7 +253,7 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             val connection = e is java.net.UnknownHostException || e is java.net.ConnectException ||
                 e is java.net.SocketTimeoutException || e is java.net.NoRouteToHostException
             if (runAttemptCount < if (connection) 6 else 2) {
-                store.set(id, AdScan(AdScanStatus.WAITING))
+                store.set(id, AdScanner.waitingToRetry(e, runAttemptCount, System.currentTimeMillis(), needsWifi, early))
                 Result.retry()
             } else {
                 store.set(id, AdScan(AdScanStatus.FAILED, error = (e as? IOException)?.message ?: "Couldn't analyse this episode"))
@@ -213,6 +265,7 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     companion object {
         const val KEY_ID = "id"
         const val KEY_ASKED_AT = "asked_at"
+        const val KEY_WIFI = "wifi_only"
     }
 }
 
@@ -304,7 +357,8 @@ class EarlyAdWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         if (store.get(id)?.status == AdScanStatus.DONE) return // the full check got there first
         app.evalSet.saveEarly(id, early)
         if (store.get(id)?.status != AdScanStatus.ANALYSING) {
-            store.set(id, AdScan(AdScanStatus.WAITING, early.segments, partialUpToSec = early.upToSec))
+            val waiting = store.get(id) ?: return // deleted meanwhile
+            store.set(id, waiting.copy(segments = early.segments, partialUpToSec = early.upToSec))
         }
     }
 

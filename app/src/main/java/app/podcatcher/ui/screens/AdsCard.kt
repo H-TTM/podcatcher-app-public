@@ -39,7 +39,10 @@ import app.podcatcher.ads.AdScanStatus
 import app.podcatcher.ads.EvalCase
 import app.podcatcher.ads.ScanTimes
 import app.podcatcher.ui.AdCheckProgress
-import app.podcatcher.ui.adStatusText
+import app.podcatcher.ui.AdWait
+import app.podcatcher.ui.adWait
+import app.podcatcher.ui.rememberAdStatus
+import app.podcatcher.ui.rememberNetworkKind
 
 /**
  * The "Ads" section of a downloaded episode: what was found (ⓘ shows how long it took), then
@@ -50,7 +53,7 @@ import app.podcatcher.ui.adStatusText
 fun AdsCard(
     scan: AdScan?,
     case: EvalCase?,
-    onCheck: () -> Unit,
+    onCheck: (anyNetwork: Boolean) -> Unit,
     onConfirm: () -> Unit,
     onUnconfirm: () -> Unit,
     modifier: Modifier = Modifier,
@@ -58,7 +61,10 @@ fun AdsCard(
     var showTimes by remember { mutableStateOf(false) }
     var askUnconfirm by remember { mutableStateOf(false) }
     val done = scan?.status == AdScanStatus.DONE
-    val busy = scan?.status == AdScanStatus.WAITING || scan?.status == AdScanStatus.ANALYSING
+    val network by rememberNetworkKind()
+    // Only downloaded episodes have this card, so a waiting check can be started by hand.
+    val wait = scan?.takeIf { it.status == AdScanStatus.WAITING }?.let { adWait(it, downloaded = true, network) }
+    val busy = scan?.status == AdScanStatus.ANALYSING || wait == AdWait.INTERNET
     val times = scan?.times?.takeIf { done && it.totalMs > 0 }
 
     OutlinedCard(modifier.fillMaxWidth()) {
@@ -66,7 +72,7 @@ fun AdsCard(
             Text("Ads", style = MaterialTheme.typography.titleMedium)
             Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    adStatusText(scan) ?: "Not checked for ads",
+                    rememberAdStatus(scan, downloaded = true) ?: "Not checked for ads",
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (scan?.status == AdScanStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f, fill = false),
@@ -88,8 +94,17 @@ fun AdsCard(
                         }
                     }
                 }
-                OutlinedButton(onClick = onCheck, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
-                    ButtonLabel(Icons.Filled.Refresh, if (done) "Check again" else if (scan == null) "Check for ads" else "Try again")
+                OutlinedButton(onClick = { onCheck(wait == AdWait.WIFI) }, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+                    ButtonLabel(
+                        Icons.Filled.Refresh,
+                        when {
+                            wait == AdWait.WIFI -> "Check now on mobile data"
+                            wait != null -> "Check now"
+                            done -> "Check again"
+                            scan == null -> "Check for ads"
+                            else -> "Try again"
+                        },
+                    )
                 }
             }
         }

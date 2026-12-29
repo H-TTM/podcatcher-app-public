@@ -42,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +71,7 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
@@ -98,22 +100,57 @@ class EpisodeActions(
     val setPlayed: (EpisodeEntity, Boolean) -> Unit,
     val openEpisode: (EpisodeEntity) -> Unit,
     val openPodcast: (String) -> Unit,
-    val scanAds: (String) -> Unit = {},
+    /** Check an episode for ads now; true also allows mobile data. */
+    val scanAds: (String, Boolean) -> Unit = { _, _ -> },
     val approveAds: (EpisodeEntity) -> Unit = {},
     val unapproveAds: (String) -> Unit = {},
 )
 
-/** One-line ad scan status, e.g. "3 ads · 4 min skipped". Null when there's nothing to say. */
 private fun earlyAds(scan: AdScan) = when (val n = scan.segments.size) {
     0 -> " (no ads so far)"
     else -> " ($n ad${if (n == 1) "" else "s"} skipped so far)"
 }
 
-fun adStatusText(scan: AdScan?): String? = when (scan?.status) {
-    null -> null
-    AdScanStatus.WAITING -> scan.partialUpToSec?.let { upTo ->
-        "First ${(upTo / 60).toInt()} min ready" + earlyAds(scan) + " · checking the rest after the download"
-    } ?: "Waiting to check for ads"
+/** What a waiting ad check is waiting for. */
+enum class AdWait { DOWNLOAD, INTERNET, WIFI, RETRY, TURN }
+
+fun adWait(scan: AdScan, downloaded: Boolean, network: NetworkKind): AdWait = when {
+    !downloaded -> AdWait.DOWNLOAD
+    network == NetworkKind.NONE -> AdWait.INTERNET
+    scan.needsWifi && network == NetworkKind.METERED -> AdWait.WIFI
+    scan.retryAtMs != null -> AdWait.RETRY
+    else -> AdWait.TURN
+}
+
+fun adWaitText(scan: AdScan, wait: AdWait, now: Long): String {
+    val reason = when (wait) {
+        AdWait.DOWNLOAD -> if (scan.partialUpToSec != null) "checking the rest after the download" else "Checks for ads after the download"
+        AdWait.INTERNET -> "Waiting for an internet connection"
+        AdWait.WIFI -> "Waiting for Wi-Fi"
+        AdWait.RETRY -> {
+            val minutes = ((scan.retryAtMs ?: now) - now + 59_999) / 60_000
+            "${scan.error ?: "Something went wrong"}, trying again " + if (minutes > 0) "in about $minutes min" else "soon"
+        }
+        AdWait.TURN -> "Ad check starting soon"
+    }
+    val start = scan.partialUpToSec?.let { "First ${(it / 60).toInt()} min ready" + earlyAds(scan) + " · " }.orEmpty()
+    return start + reason
+}
+
+/** The ad status line, which for a waiting check says what it's waiting for. */
+@Composable
+fun rememberAdStatus(scan: AdScan?, downloaded: Boolean): String? {
+    if (scan?.status != AdScanStatus.WAITING) return adStatusText(scan)
+    val network by rememberNetworkKind()
+    val now by produceState(System.currentTimeMillis(), scan.retryAtMs) {
+        while (scan.retryAtMs != null) { value = System.currentTimeMillis(); delay(5_000) }
+    }
+    return adWaitText(scan, adWait(scan, downloaded, network), now)
+}
+
+/** One-line ad scan status, e.g. "3 ads · 4 min skipped". Null when there's nothing to say. */
+private fun adStatusText(scan: AdScan?): String? = when (scan?.status) {
+    null, AdScanStatus.WAITING -> null
     AdScanStatus.ANALYSING -> (scan.partialUpToSec?.let { upTo -> "First ${(upTo / 60).toInt()} min ready" + earlyAds(scan) + " · " } ?: "") +
         (scan.progress?.let { p ->
             "Checking for ads · step ${p.step} of ${p.steps}: ${p.label}" + (p.fraction?.let { " ${(it * 100).toInt()}%" } ?: "…")
