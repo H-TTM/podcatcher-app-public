@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
@@ -18,6 +21,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -28,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -42,6 +47,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.podcatcher.data.FeedDto
+import app.podcatcher.data.PodcastCategory
 import app.podcatcher.data.PodcastRepository
 import app.podcatcher.data.TopPodcast
 import app.podcatcher.ui.Artwork
@@ -56,15 +62,36 @@ class ExploreViewModel(private val repo: PodcastRepository) : ViewModel() {
     var error by mutableStateOf<String?>(null); private set
     var searched by mutableStateOf(false); private set
 
+    /** The chart being shown: a category, or null for the overall top podcasts. */
+    var category by mutableStateOf<PodcastCategory?>(null); private set
     var top by mutableStateOf<List<TopPodcast>>(emptyList()); private set
     var topLoading by mutableStateOf(true); private set
+    private val charts = mutableMapOf<PodcastCategory?, List<TopPodcast>>()
+    private var chartJob: Job? = null
     var opening by mutableStateOf<Long?>(null); private set
 
     private var job: Job? = null
 
-    init {
-        viewModelScope.launch {
-            top = runCatching { repo.topPodcasts() }.getOrDefault(emptyList())
+    init { showChart(null) }
+
+    /** Shows a chart, loading it the first time (a failed load is tried again next time). */
+    fun showChart(category: PodcastCategory?) {
+        this.category = category
+        chartJob?.cancel()
+        val saved = charts[category]
+        top = saved.orEmpty()
+        topLoading = saved == null
+        if (saved != null) return
+        chartJob = viewModelScope.launch {
+            val chart = try {
+                repo.topPodcasts(category)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+            if (chart.isNotEmpty()) charts[category] = chart
+            top = chart
             topLoading = false
         }
     }
@@ -149,14 +176,27 @@ fun ExploreScreen(repo: PodcastRepository, onOpen: (String) -> Unit) {
                     )
                 }
             }
-            else -> LazyColumn {
+            else -> Column {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(listOf(null) + PodcastCategory.entries, key = { it?.name ?: "TOP" }) { c ->
+                    FilterChip(selected = vm.category == c, onClick = { vm.showChart(c) }, label = { Text(c?.label ?: "Top") })
+                }
+            }
+            // A new list per category, so each one starts at its top.
+            key(vm.category) { LazyColumn {
                 item {
-                    Text("Top podcasts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
+                    Text(
+                        vm.category?.let { "Top in ${it.label}" } ?: "Top podcasts",
+                        style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp),
+                    )
                 }
                 if (vm.topLoading) {
                     item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
                 } else if (vm.top.isEmpty()) {
-                    item { EmptyState("Charts aren't available right now. Try searching instead.") }
+                    item { EmptyState("This chart isn't available right now. Try searching instead.") }
                 }
                 itemsIndexed(vm.top, key = { _, p -> p.appleId }) { index, p ->
                     ListItem(
@@ -170,6 +210,7 @@ fun ExploreScreen(repo: PodcastRepository, onOpen: (String) -> Unit) {
                         modifier = Modifier.clickable { vm.openTop(p, onOpen) },
                     )
                 }
+            } }
             }
         }
     }

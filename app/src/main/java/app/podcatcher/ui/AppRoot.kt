@@ -205,8 +205,9 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
         ) {
             composable("home") {
+                val homeView by container.settings.homeView.collectAsStateWithLifecycle()
                 HomeScreen(
-                    repo,
+                    repo, homeView, ctx, actions,
                     onOpenPodcast = openPodcast,
                     onExplore = { nav.navigate("explore") { launchSingleTop = true } },
                     onOpenSettings = { nav.navigate("settings") },

@@ -267,8 +267,11 @@ fun EpisodeCard(
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
             PlayPill(episode, state, ctx.player, actions)
+            Spacer(Modifier.width(4.dp))
+            if (ctx.queueEnabled) QueueButton(episode, ctx, actions)
+            DownloadButton(ctx.downloads[episode.id], onDownload = { actions.download(episode) }, onRemove = { actions.removeDownload(episode.id) })
             Spacer(Modifier.weight(1f))
-            EpisodeActionIcons(episode, ctx, actions, showPodcast, extraMenuItems)
+            EpisodeMenu(episode, ctx, actions, showPodcast, extraMenuItems)
         }
     }
 }

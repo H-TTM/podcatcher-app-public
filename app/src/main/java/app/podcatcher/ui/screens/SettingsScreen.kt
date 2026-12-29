@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import app.podcatcher.data.ApiCredentials
 import app.podcatcher.data.AppSettings
+import app.podcatcher.data.HomeView
 import app.podcatcher.data.ThemeMode
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -102,6 +103,17 @@ fun SettingsScreen(
                         onClick = { settings.setThemeMode(mode) },
                         shape = SegmentedButtonDefaults.itemShape(i, ThemeMode.entries.size),
                     ) { Text(mode.label) }
+                }
+            }
+            val homeView by settings.homeView.collectAsStateWithLifecycle()
+            Text("Home shows", style = MaterialTheme.typography.titleMedium)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 24.dp)) {
+                HomeView.entries.forEachIndexed { i, view ->
+                    SegmentedButton(
+                        selected = view == homeView,
+                        onClick = { settings.setHomeView(view) },
+                        shape = SegmentedButtonDefaults.itemShape(i, HomeView.entries.size),
+                    ) { Text(view.label) }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 24.dp)) {

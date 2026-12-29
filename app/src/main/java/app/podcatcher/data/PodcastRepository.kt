@@ -43,7 +43,7 @@ class PodcastRepository(
     suspend fun search(term: String): List<FeedDto> =
         if (api.isConfigured) api.search(term) else apple.search(term)
 
-    suspend fun topPodcasts(): List<TopPodcast> = apple.topPodcasts()
+    suspend fun topPodcasts(category: PodcastCategory? = null): List<TopPodcast> = apple.topPodcasts(category)
 
     suspend fun lookupFeedUrl(appleId: Long): String? = apple.lookupFeedUrl(appleId)
 

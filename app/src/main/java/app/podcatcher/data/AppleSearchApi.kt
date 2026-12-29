@@ -19,6 +19,29 @@ import kotlinx.serialization.json.jsonPrimitive
 
 data class TopPodcast(val appleId: Long, val name: String, val artist: String, val artworkUrl: String?)
 
+/** The podcast categories offered in Explore, with Apple's genre ids. */
+enum class PodcastCategory(val label: String, val genreId: Int) {
+    NEWS("News", 1489),
+    COMEDY("Comedy", 1303),
+    SOCIETY("Society & Culture", 1324),
+    TRUE_CRIME("True Crime", 1488),
+    SPORT("Sport", 1545),
+    BUSINESS("Business", 1321),
+    HISTORY("History", 1487),
+    SCIENCE("Science", 1533),
+    TECHNOLOGY("Technology", 1318),
+    HEALTH("Health & Fitness", 1512),
+    EDUCATION("Education", 1304),
+    ARTS("Arts", 1301),
+    TV_FILM("TV & Film", 1309),
+    MUSIC("Music", 1310),
+    FICTION("Fiction", 1483),
+    KIDS("Kids & Family", 1305),
+    LEISURE("Leisure", 1502),
+    RELIGION("Religion & Spirituality", 1314),
+    GOVERNMENT("Government", 1511),
+}
+
 @Serializable
 private data class AppleResponse(val results: List<AppleResult> = emptyList())
 
@@ -60,9 +83,13 @@ class AppleSearchApi(private val client: OkHttpClient) {
         }
     }
 
-    /** Top podcasts chart for the phone's country. Tries Apple's current chart feed, then the older one. */
-    suspend fun topPodcasts(): List<TopPodcast> = withContext(Dispatchers.IO) {
+    /**
+     * Top podcasts chart for the phone's country, overall or for one [category]. The overall chart tries
+     * Apple's current feed, then the older one; only the older one has charts by category.
+     */
+    suspend fun topPodcasts(category: PodcastCategory? = null): List<TopPodcast> = withContext(Dispatchers.IO) {
         val cc = Locale.getDefault().country.lowercase(Locale.US).ifBlank { "us" }
+        if (category != null) return@withContext legacyChart(cc, category)
         runCatching { modernChart(cc) }.getOrNull()?.takeIf { it.isNotEmpty() }
             ?: legacyChart(cc)
     }
@@ -82,8 +109,9 @@ class AppleSearchApi(private val client: OkHttpClient) {
         }
     }
 
-    private fun legacyChart(cc: String): List<TopPodcast> {
-        val root = getJson("https://itunes.apple.com/$cc/rss/toppodcasts/limit=50/json")
+    private fun legacyChart(cc: String, category: PodcastCategory? = null): List<TopPodcast> {
+        val genre = category?.let { "genre=${it.genreId}/" }.orEmpty()
+        val root = getJson("https://itunes.apple.com/$cc/rss/toppodcasts/limit=50/${genre}json")
         val entries = root.jsonObject["feed"]?.jsonObject?.get("entry")?.jsonArray ?: return emptyList()
         return entries.mapNotNull { e ->
             val o = e.jsonObject

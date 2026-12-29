@@ -1,8 +1,10 @@
 # Podcatcher
 
-An Android podcast app with optional AI ad skipping. Subscribe to podcasts, download episodes,
-listen in the background with lock-screen, car and headphone controls, and, for the episodes you
-choose, have the ads found and skipped for a few pence each.
+A simple podcast app for Android. Find podcasts, subscribe, download episodes, and listen in the
+background with lock-screen, car and headphone controls. No account needed.
+
+One optional extra: add your own AI keys and it can find and skip the ads, in the episodes you
+choose, for a few pence each.
 
 ## Install
 
@@ -28,12 +30,13 @@ into **Settings** and stay on your phone.
 
 ## Features
 
-- Search, subscribe, and import or export subscriptions as OPML (Settings → Subscriptions)
+- Search, or browse the charts by category (from Apple Podcasts)
+- Home shows your podcasts or their latest episodes, whichever you prefer (Settings → Home shows)
+- Subscribe, and import or export subscriptions as OPML (Settings → Subscriptions)
 - Background playback with notification, lock-screen, car and headphone controls; 30-second skips
 - Downloads for offline listening, with resume position per episode
 - Optional queue and listening history
-- Ad skipping: the app shrinks the downloaded episode, Groq transcribes it, DeepSeek marks the ads,
-  and the player jumps over them with an Undo button. Feeds that publish a timed transcript skip
+- Ad skipping: once an episode downloads, Groq transcribes it, DeepSeek marks the ads, and the player jumps over them with an Undo button. Feeds that publish a timed transcript skip
   the transcription step.
 - Costs tab: what ad checks have cost (in pounds) and how much ad time they removed, by day, week or month
 

@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Light or dark: follow the phone, or stay on one. */
 enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
 
+/** What Home lists: your podcasts, or the newest episodes from all of them. */
+enum class HomeView(val label: String) { PODCASTS("Podcasts"), EPISODES("Latest episodes") }
+
 /** User preferences stored on the device. */
 class AppSettings(context: Context) {
     private val prefs = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
@@ -21,6 +24,16 @@ class AppSettings(context: Context) {
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString(KEY_THEME, mode.name).apply()
         _themeMode.value = mode
+    }
+
+    private val _homeView = MutableStateFlow(
+        runCatching { HomeView.valueOf(prefs.getString(KEY_HOME, null)!!) }.getOrDefault(HomeView.PODCASTS)
+    )
+    val homeView: StateFlow<HomeView> = _homeView.asStateFlow()
+
+    fun setHomeView(view: HomeView) {
+        prefs.edit().putString(KEY_HOME, view.name).apply()
+        _homeView.value = view
     }
 
     private val _queueEnabled = MutableStateFlow(prefs.getBoolean(KEY_QUEUE, false))
@@ -62,6 +75,7 @@ class AppSettings(context: Context) {
     }
 
     private companion object {
+        const val KEY_HOME = "home_view"
         const val KEY_THEME = "theme_mode"
         const val KEY_QUEUE = "queue_enabled"
         const val KEY_AD_PROVIDER = "ad_provider"
