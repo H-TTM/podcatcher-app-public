@@ -321,7 +321,7 @@ private fun ProviderDropdown(selected: AdProvider, onSelect: (AdProvider) -> Uni
             modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
         )
         ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            AdProvider.entries.forEach { p ->
+            AdProvider.offered.forEach { p ->
                 DropdownMenuItem(
                     text = {
                         Column(Modifier.padding(vertical = 8.dp)) {

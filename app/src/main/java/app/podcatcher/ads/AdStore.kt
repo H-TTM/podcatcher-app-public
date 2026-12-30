@@ -23,7 +23,13 @@ enum class AdProvider(val label: String, val body: String, val usesGroq: Boolean
     GROQ_DEEPSEEK("Groq + DeepSeek", "Groq transcribes with the open Whisper model, DeepSeek finds the ads.", true, AdReader.DEEPSEEK, "3–4p"),
     GROQ_CLAUDE("Groq + Claude Haiku", "Groq transcribes with the open Whisper model, Claude finds the ads.", true, AdReader.CLAUDE, "3–4p"),
     GROQ_OPENAI("Groq + OpenAI", "Groq transcribes with the open Whisper model, OpenAI's GPT-6 Luna finds the ads.", true, AdReader.OPENAI, "3–4p"),
-    DEEPGRAM_CLAUDE("Deepgram + Claude Haiku", "Deepgram transcribes, Claude finds the ads.", false, AdReader.CLAUDE, "25–45p"),
+    /** Dormant: never tried on real episodes, so it isn't offered. Its code is kept; see BACKLOG.md. */
+    DEEPGRAM_CLAUDE("Deepgram + Claude Haiku", "Deepgram transcribes, Claude finds the ads.", false, AdReader.CLAUDE, "25–45p");
+
+    companion object {
+        /** The choices shown in Settings. */
+        val offered = entries - DEEPGRAM_CLAUDE
+    }
 }
 
 /** The model that finds the ads in the transcript. [service] is whose API key it needs. */
