@@ -16,7 +16,6 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.podcatcher.data.db.EpisodeJson
 import app.podcatcher.data.db.EpisodeEntity
@@ -54,7 +52,7 @@ fun LibraryScreen(
     val history = remember(ctx.states) { ctx.states.values.count(::inHistory) }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("Library") })
-        LibraryRow(Icons.AutoMirrored.Filled.QueueMusic, "Queue", if (ctx.queueEnabled) episodeCount(queue.size) else "Turned off", onOpenQueue)
+        LibraryRow(Icons.AutoMirrored.Filled.QueueMusic, "Queue", episodeCount(queue.size), onOpenQueue)
         LibraryRow(Icons.Filled.DownloadForOffline, "Downloads", episodeCount(downloads), onOpenDownloads)
         LibraryRow(Icons.Filled.History, "History", episodeCount(history), onOpenHistory)
     }
@@ -86,22 +84,11 @@ fun QueueScreen(
     ctx: EpisodeContext,
     actions: EpisodeActions,
     onMoveInQueue: (String, Int) -> Unit,
-    onTurnOn: () -> Unit,
     onBack: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("Queue") }, navigationIcon = { BackButton(onBack) })
         when {
-            !ctx.queueEnabled -> Column(
-                Modifier.fillMaxWidth().padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    "The queue is turned off.\nTurn it on to get an add-to-queue button on every episode.",
-                    textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Button(onClick = onTurnOn, modifier = Modifier.padding(top = 16.dp)) { Text("Turn on queue") }
-            }
             queue.isEmpty() -> EmptyState("Your queue is empty.\nTap the add-to-queue button on any episode.")
             else -> LazyColumn {
                 items(queue, key = { it.id }) { ep ->

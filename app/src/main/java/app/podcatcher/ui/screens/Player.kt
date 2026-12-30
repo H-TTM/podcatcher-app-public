@@ -114,7 +114,7 @@ fun NowPlayingSheet(
     state: PlayerUiState,
     player: PlayerController,
     ads: List<AdSegment>,
-    onOpenQueue: (() -> Unit)?,
+    onOpenQueue: () -> Unit,
     onOpenEpisode: () -> Unit,
     onOpenPodcast: () -> Unit,
     onDismiss: () -> Unit,
@@ -181,7 +181,7 @@ fun NowPlayingSheet(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 // Equal space either side keeps play in the middle, with the queue on the far left.
                 Box(Modifier.weight(1f)) {
-                    if (onOpenQueue != null) IconButton(onClick = onOpenQueue) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue") }
+                    IconButton(onClick = onOpenQueue) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue") }
                 }
                 IconButton(onClick = player::seekBack, modifier = Modifier.size(56.dp)) {
                     Icon(Icons.Filled.Replay30, "Back 30 seconds", Modifier.size(36.dp))

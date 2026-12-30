@@ -1,5 +1,7 @@
 package app.podcatcher.ui
 
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -98,32 +100,35 @@ private fun UpdateBanner(updates: app.podcatcher.UpdateChecker, scope: kotlinx.c
     }
 }
 
-/** On Home: blue when there's an update (tap to get it), otherwise tap to check for one. */
+/** On Home's banner: ringed in white when there's an update (tap to get it), otherwise tap to check for one. */
 @Composable
 private fun UpdateButton(updates: app.podcatcher.UpdateChecker, scope: kotlinx.coroutines.CoroutineScope) {
     val state by updates.state.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
     var checking by remember { mutableStateOf(false) }
-    val blue = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(containerColor = LightningBlue, contentColor = OnLightningBlue)
+    val white = androidx.compose.material3.IconButtonDefaults.outlinedIconButtonColors(contentColor = androidx.compose.ui.graphics.Color.White)
     @Composable
-    fun Blue(label: String, onClick: () -> Unit) = androidx.compose.material3.FilledIconButton(onClick, colors = blue) {
+    fun Ringed(label: String, onClick: () -> Unit) = androidx.compose.material3.OutlinedIconButton(
+        onClick, colors = white, border = androidx.compose.foundation.BorderStroke(2.5.dp, androidx.compose.ui.graphics.Color.White),
+    ) {
         Icon(Icons.Filled.SystemUpdate, label)
     }
     when (val s = state) {
         is app.podcatcher.UpdateChecker.State.Available ->
-            Blue("Update to version ${s.version}") { scope.launch { updates.install(s.version, s.apkUrl) } }
+            Ringed("Update to version ${s.version}") { scope.launch { updates.install(s.version, s.apkUrl) } }
         is app.podcatcher.UpdateChecker.State.Failed ->
-            Blue("Retry the update to version ${s.version}") { scope.launch { updates.install(s.version, s.apkUrl) } }
+            Ringed("Retry the update to version ${s.version}") { scope.launch { updates.install(s.version, s.apkUrl) } }
         is app.podcatcher.UpdateChecker.State.Downloading -> androidx.compose.material3.IconButton(onClick = {}, enabled = false) {
             androidx.compose.material3.CircularProgressIndicator(
-                progress = { s.percent / 100f }, modifier = Modifier.size(24.dp), color = LightningBlue, strokeWidth = 3.dp,
+                progress = { s.percent / 100f }, modifier = Modifier.size(24.dp), color = OnBanner,
+                trackColor = OnBanner.copy(alpha = .2f), strokeWidth = 3.dp,
             )
         }
         app.podcatcher.UpdateChecker.State.None -> androidx.compose.material3.IconButton(enabled = !checking, onClick = {
             checking = true
             scope.launch {
                 val message = when (updates.check()) {
-                    true -> null // the button turns blue and the strip appears
+                    true -> null // the button turns white and the strip appears
                     false -> "You're on the latest version"
                     null -> "Couldn't reach GitHub. Try again later"
                 }
@@ -152,7 +157,7 @@ private fun shareFile(context: android.content.Context, name: String, text: Stri
 }
 
 @Composable
-fun AppRoot(container: AppContainer, player: PlayerController) {
+fun AppRoot(container: AppContainer, player: PlayerController, onHomeShown: (Boolean) -> Unit = {}) {
     val repo = container.repository
     val scope = container.appScope
     val nav = rememberNavController()
@@ -165,18 +170,19 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     val states by statesFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
     val queueFlow = remember(repo) { repo.queue() }
     val queue by queueFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    val queueEnabled by container.settings.queueEnabled.collectAsStateWithLifecycle()
     val adScans by container.adStore.scans.collectAsStateWithLifecycle()
     val evalCases by container.evalSet.cases.collectAsStateWithLifecycle()
     val evalStatus by container.evalSet.runStatus.collectAsStateWithLifecycle()
     val adSkipEnabled by container.settings.adSkipEnabled.collectAsStateWithLifecycle()
     val tabs = baseTabs + listOfNotNull(costsTab.takeIf { adSkipEnabled })
     val backStack by nav.currentBackStackEntryAsState()
+    val route = backStack?.destination?.route
+    androidx.compose.runtime.LaunchedEffect(route) { if (route != null) onHomeShown(route == "home") }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     // Episodes the user tapped, so the episode page opens instantly.
     val openedEpisodes = remember { mutableStateMapOf<String, EpisodeEntity>() }
 
-    val ctx = EpisodeContext(playerState, downloads, states, remember(queue) { queue.map { it.id }.toSet() }, queueEnabled, adScans, evalCases)
+    val ctx = EpisodeContext(playerState, downloads, states, remember(queue) { queue.map { it.id }.toSet() }, adScans, evalCases)
 
     val openPodcast: (String) -> Unit = { url -> nav.navigate("podcast/${Uri.encode(url)}") }
     var askDownload by remember { mutableStateOf<EpisodeEntity?>(null) }
@@ -210,6 +216,9 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     }
 
     Scaffold(
+        // Each screen's top bar covers the status bar itself, so Home's can be blue behind it.
+        contentWindowInsets = androidx.compose.material3.ScaffoldDefaults.contentWindowInsets
+            .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
         bottomBar = {
             Column {
                 UpdateBanner(container.updates, scope)
@@ -272,7 +281,6 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                 QueueScreen(
                     queue, ctx, actions,
                     onMoveInQueue = { id, delta -> scope.launch { repo.moveInQueue(id, delta) } },
-                    onTurnOn = { container.settings.setQueueEnabled(true) },
                     onBack = { nav.popBackStack() },
                 )
             }
@@ -350,10 +358,10 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
         NowPlayingSheet(
             playerState, player,
             ads = adScans[playerState.mediaId]?.takeIf { it.status == AdScanStatus.DONE }?.segments.orEmpty(),
-            onOpenQueue = if (queueEnabled) ({
+            onOpenQueue = {
                 showNowPlaying = false
                 nav.navigate("queue") { launchSingleTop = true }
-            }) else null,
+            },
             onOpenEpisode = {
                 val id = playerState.mediaId
                 showNowPlaying = false

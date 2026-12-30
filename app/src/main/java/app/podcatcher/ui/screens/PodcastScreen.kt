@@ -271,7 +271,7 @@ private fun EpisodeTitleRow(ep: EpisodeEntity, ctx: EpisodeContext, actions: Epi
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
             PlayPill(ep, state, ctx.player, actions)
             Spacer(Modifier.width(4.dp))
-            if (ctx.queueEnabled) QueueButton(ep, ctx, actions)
+            QueueButton(ep, ctx, actions)
             DownloadButton(ctx.downloads[ep.id], onDownload = { actions.download(ep) }, onRemove = { actions.removeDownload(ep.id) })
             Spacer(Modifier.weight(1f))
             EpisodeMenu(ep, ctx, actions)

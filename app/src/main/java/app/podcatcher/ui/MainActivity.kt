@@ -8,6 +8,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,12 +57,14 @@ class MainActivity : ComponentActivity() {
             PodcatcherTheme(themeMode) {
                 // Keep the clock and battery icons readable when the app's theme differs from the phone's.
                 val dark = LocalDarkTheme.current
-                LaunchedEffect(dark) {
+                var onHome by remember { mutableStateOf(true) }
+                LaunchedEffect(dark, onHome) {
                     val clear = android.graphics.Color.TRANSPARENT
-                    val style = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
-                    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                    fun style(darkBehind: Boolean) = if (darkBehind) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+                    // Home's blue banner runs behind the clock, so its icons are black there in both themes.
+                    enableEdgeToEdge(statusBarStyle = style(dark && !onHome), navigationBarStyle = style(dark))
                 }
-                AppRoot(appContainer, player)
+                AppRoot(appContainer, player, onHomeShown = { onHome = it })
             }
         }
     }

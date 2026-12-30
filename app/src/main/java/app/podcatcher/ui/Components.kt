@@ -84,7 +84,6 @@ data class EpisodeContext(
     val downloads: Map<String, DownloadItem>,
     val states: Map<String, EpisodeStateEntity>,
     val queuedIds: Set<String>,
-    val queueEnabled: Boolean = false,
     val adScans: Map<String, AdScan> = emptyMap(),
     /** Episodes in the eval set (ad skips you confirmed were right). */
     val evalCases: Map<String, app.podcatcher.ads.EvalCase> = emptyMap(),
@@ -307,7 +306,7 @@ fun EpisodeCard(
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
             PlayPill(episode, state, ctx.player, actions)
             Spacer(Modifier.width(4.dp))
-            if (ctx.queueEnabled) QueueButton(episode, ctx, actions)
+            QueueButton(episode, ctx, actions)
             DownloadButton(ctx.downloads[episode.id], onDownload = { actions.download(episode) }, onRemove = { actions.removeDownload(episode.id) })
             Spacer(Modifier.weight(1f))
             EpisodeMenu(episode, ctx, actions, showPodcast, extraMenuItems)
@@ -346,7 +345,7 @@ fun EpisodeActionIcons(
     showGoToPodcast: Boolean,
     extraMenuItems: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
-    if (ctx.queueEnabled) QueueButton(episode, ctx, actions)
+    QueueButton(episode, ctx, actions)
     DownloadButton(ctx.downloads[episode.id], onDownload = { actions.download(episode) }, onRemove = { actions.removeDownload(episode.id) })
     EpisodeMenu(episode, ctx, actions, showGoToPodcast, extraMenuItems)
 }

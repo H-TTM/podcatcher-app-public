@@ -36,15 +36,6 @@ class AppSettings(context: Context) {
         _homeView.value = view
     }
 
-    private val _queueEnabled = MutableStateFlow(prefs.getBoolean(KEY_QUEUE, false))
-    /** Shows the Activity tab (queue and history) and queue buttons on episodes. */
-    val queueEnabled: StateFlow<Boolean> = _queueEnabled.asStateFlow()
-
-    fun setQueueEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_QUEUE, enabled).apply()
-        _queueEnabled.value = enabled
-    }
-
     private val _adSkipEnabled = MutableStateFlow(prefs.getBoolean(KEY_AD_SKIP, true))
     /** Finds ads in downloaded episodes and skips them during playback. */
     val adSkipEnabled: StateFlow<Boolean> = _adSkipEnabled.asStateFlow()
@@ -78,7 +69,6 @@ class AppSettings(context: Context) {
     private companion object {
         const val KEY_HOME = "home_view"
         const val KEY_THEME = "theme_mode"
-        const val KEY_QUEUE = "queue_enabled"
         const val KEY_AD_PROVIDER = "ad_provider"
         const val KEY_AD_SKIP = "ad_skip_enabled"
         const val KEY_AD_WIFI = "ad_wifi_only"

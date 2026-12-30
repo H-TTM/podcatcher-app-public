@@ -90,7 +90,6 @@ fun SettingsScreen(
     val provider by settings.adProvider.collectAsStateWithLifecycle()
     var groqKey by rememberSaveable { mutableStateOf(credentials.groqKey) }
     var deepseekKey by rememberSaveable { mutableStateOf(credentials.deepseekKey) }
-    val queueEnabled by settings.queueEnabled.collectAsStateWithLifecycle()
     val adSkip by settings.adSkipEnabled.collectAsStateWithLifecycle()
     val adWifiOnly by settings.adWifiOnly.collectAsStateWithLifecycle()
     var deepgramKey by rememberSaveable { mutableStateOf(credentials.deepgramKey) }
@@ -132,17 +131,6 @@ fun SettingsScreen(
                         shape = SegmentedButtonDefaults.itemShape(i, HomeView.entries.size),
                     ) { Text(view.label) }
                 }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 24.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("Queue", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Adds an add-to-queue button to every episode. Your queue is in the Library tab.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = queueEnabled, onCheckedChange = settings::setQueueEnabled, modifier = Modifier.padding(start = 16.dp))
             }
             Text("Subscriptions", style = MaterialTheme.typography.titleMedium)
             Text(
@@ -259,7 +247,7 @@ fun SettingsScreen(
             Text("App", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 32.dp))
             Text(
                 "Version ${app.podcatcher.BuildConfig.VERSION_NAME}. Updates come from GitHub; when there's a new one you'll see " +
-                    "Update available at the bottom of the screen, and the update button on Home turns blue.",
+                    "Update available at the bottom of the screen, and the update button on Home is ringed in white.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 24.dp)) {

@@ -20,6 +20,9 @@ val LightningBlue = Color(0xFF1E9BFF)
 /** Text on [LightningBlue]: a very dark navy, which reads far better on it than white. */
 val OnLightningBlue = Color(0xFF001A33)
 
+/** Title and icons on Home's blue banner, in both themes. White is too faint on it to read easily. */
+val OnBanner = Color.Black
+
 /** Whether the app is showing its dark theme, which can differ from the phone's. */
 val LocalDarkTheme = staticCompositionLocalOf { false }
 

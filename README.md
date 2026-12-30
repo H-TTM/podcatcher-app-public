@@ -50,7 +50,7 @@ into **Settings** and stay on your phone.
 - Subscribe, and import or export subscriptions as OPML (Settings → Subscriptions)
 - Background playback with notification, lock-screen, car and headphone controls; 30-second skips
 - Downloads for offline listening, with resume position per episode
-- Optional queue and listening history
+- Queue and listening history
 - Ad skipping: once an episode downloads, Groq transcribes it, DeepSeek (or Claude Haiku or OpenAI) marks the ads, and the player jumps over them with an Undo button. Feeds that publish a timed transcript skip
   the transcription step.
 - Costs tab: what ad checks have cost (in pounds) and how much ad time they removed, by day, week or month

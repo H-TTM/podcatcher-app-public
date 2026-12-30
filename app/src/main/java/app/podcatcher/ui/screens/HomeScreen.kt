@@ -21,6 +21,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,6 +48,8 @@ import app.podcatcher.ui.Artwork
 import app.podcatcher.ui.EpisodeActions
 import app.podcatcher.ui.EpisodeCard
 import app.podcatcher.ui.EpisodeContext
+import app.podcatcher.ui.LightningBlue
+import app.podcatcher.ui.OnBanner
 import app.podcatcher.ui.formatAge
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -93,9 +96,12 @@ fun HomeScreen(
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = {
-                // Lightning-bolt blue in dark mode, like the icon; the normal black in light mode.
-                Text("Podcatcher", color = if (app.podcatcher.ui.LocalDarkTheme.current) app.podcatcher.ui.LightningBlue else androidx.compose.ui.graphics.Color.Unspecified)
+                Text("Podcatcher", fontWeight = FontWeight.Medium)
             },
+            // The icon's blue with black on it, the same in light and dark mode.
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = LightningBlue, titleContentColor = OnBanner, actionIconContentColor = OnBanner,
+            ),
             actions = {
                 updateButton()
                 IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "Settings") }
