@@ -19,13 +19,14 @@ import java.io.File
 
 /**
  * Updates the app from the public GitHub repo's releases, no app store or Obtainium needed.
- * Checks when the app opens; downloading and installing only happen when you tap Update,
+ * Checks when you open or come back to the app; downloading and installing only happen when you tap Update,
  * and Android always asks you to confirm the install.
  */
 class UpdateChecker(private val context: Context, private val http: OkHttpClient) {
     sealed interface State {
         data object None : State
-        data class Available(val version: String, val apkUrl: String) : State
+        /** [later]: you tapped Later, so only the button on Home still shows it. */
+        data class Available(val version: String, val apkUrl: String, val later: Boolean = false) : State
         data class Downloading(val version: String, val percent: Int) : State
         data class Failed(val version: String, val apkUrl: String, val message: String) : State
     }
@@ -33,8 +34,18 @@ class UpdateChecker(private val context: Context, private val http: OkHttpClient
     private val _state = MutableStateFlow<State>(State.None)
     val state: StateFlow<State> = _state.asStateFlow()
 
-    /** Returns true if a newer version was found, false if up to date, null if GitHub couldn't be reached. */
-    suspend fun check(): Boolean? {
+    private var checkedAt = 0L
+
+    /** Checks again when you come back to the app, at most once an hour. */
+    suspend fun checkIfDue(now: Long = System.currentTimeMillis()) {
+        if (now - checkedAt < 60 * 60 * 1000L) return
+        val before = checkedAt
+        checkedAt = now
+        if (check(asked = false) == null) checkedAt = before // couldn't reach GitHub: try again next time
+    }
+
+    /** [asked]: you tapped a button to check, so show the update even if you'd said Later. Returns true if a newer version was found, false if up to date, null if GitHub couldn't be reached. */
+    suspend fun check(asked: Boolean = true): Boolean? {
         if (BuildConfig.UPDATE_REPO.isBlank() || BuildConfig.DEBUG) return false
         val latest = withContext(Dispatchers.IO) {
             runCatching {
@@ -55,8 +66,15 @@ class UpdateChecker(private val context: Context, private val http: OkHttpClient
             }.getOrNull()
         } ?: return null
         val newer = isNewer(latest.first, BuildConfig.VERSION_NAME)
-        if (newer) _state.value = State.Available(latest.first, latest.second)
+        if (newer) found(latest.first, latest.second, asked)
         return newer
+    }
+
+    internal fun found(version: String, apkUrl: String, asked: Boolean) {
+        val now = _state.value
+        if (now is State.Downloading) return
+        val later = !asked && now is State.Available && now.version == version && now.later
+        _state.value = State.Available(version, apkUrl, later)
     }
 
     /** Downloads the new version, then hands it to Android's installer (which asks you to confirm). */
@@ -101,8 +119,9 @@ class UpdateChecker(private val context: Context, private val http: OkHttpClient
         }
     }
 
+    /** Later: hides the strip, but the button on Home stays blue. */
     fun dismiss() {
-        _state.value = State.None
+        (_state.value as? State.Available)?.let { _state.value = it.copy(later = true) }
     }
 
     private fun isNewer(candidate: String, current: String): Boolean {

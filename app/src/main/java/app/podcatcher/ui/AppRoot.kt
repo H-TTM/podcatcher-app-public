@@ -1,5 +1,8 @@
 package app.podcatcher.ui
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
 import android.net.Uri
@@ -71,7 +74,7 @@ private fun UpdateBanner(updates: app.podcatcher.UpdateChecker, scope: kotlinx.c
     val state by updates.state.collectAsStateWithLifecycle()
     val (text, action) = when (val s = state) {
         app.podcatcher.UpdateChecker.State.None -> return
-        is app.podcatcher.UpdateChecker.State.Available ->
+        is app.podcatcher.UpdateChecker.State.Available -> if (s.later) return else
             "Update available: v${s.version}" to ("Update" to { scope.launch { updates.install(s.version, s.apkUrl) }; Unit })
         is app.podcatcher.UpdateChecker.State.Downloading -> "Downloading v${s.version}… ${s.percent}%" to null
         is app.podcatcher.UpdateChecker.State.Failed ->
@@ -92,6 +95,42 @@ private fun UpdateBanner(updates: app.podcatcher.UpdateChecker, scope: kotlinx.c
             }
             if (state is app.podcatcher.UpdateChecker.State.Available) TextButton(onClick = updates::dismiss, colors = buttonColors) { Text("Later") }
         }
+    }
+}
+
+/** On Home: blue when there's an update (tap to get it), otherwise tap to check for one. */
+@Composable
+private fun UpdateButton(updates: app.podcatcher.UpdateChecker, scope: kotlinx.coroutines.CoroutineScope) {
+    val state by updates.state.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var checking by remember { mutableStateOf(false) }
+    val blue = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(containerColor = LightningBlue, contentColor = OnLightningBlue)
+    @Composable
+    fun Blue(label: String, onClick: () -> Unit) = androidx.compose.material3.FilledIconButton(onClick, colors = blue) {
+        Icon(Icons.Filled.SystemUpdate, label)
+    }
+    when (val s = state) {
+        is app.podcatcher.UpdateChecker.State.Available ->
+            Blue("Update to version ${s.version}") { scope.launch { updates.install(s.version, s.apkUrl) } }
+        is app.podcatcher.UpdateChecker.State.Failed ->
+            Blue("Retry the update to version ${s.version}") { scope.launch { updates.install(s.version, s.apkUrl) } }
+        is app.podcatcher.UpdateChecker.State.Downloading -> androidx.compose.material3.IconButton(onClick = {}, enabled = false) {
+            androidx.compose.material3.CircularProgressIndicator(
+                progress = { s.percent / 100f }, modifier = Modifier.size(24.dp), color = LightningBlue, strokeWidth = 3.dp,
+            )
+        }
+        app.podcatcher.UpdateChecker.State.None -> androidx.compose.material3.IconButton(enabled = !checking, onClick = {
+            checking = true
+            scope.launch {
+                val message = when (updates.check()) {
+                    true -> null // the button turns blue and the strip appears
+                    false -> "You're on the latest version"
+                    null -> "Couldn't reach GitHub. Try again later"
+                }
+                checking = false
+                message?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
+            }
+        }) { Icon(Icons.Outlined.SystemUpdate, "Check for updates") }
     }
 }
 
@@ -164,6 +203,12 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
         )
     }
 
+    // Android can keep the app running for days, so look for updates on coming back to it too.
+    androidx.lifecycle.compose.LifecycleResumeEffect(container) {
+        scope.launch { container.updates.checkIfDue() }
+        onPauseOrDispose {}
+    }
+
     Scaffold(
         bottomBar = {
             Column {
@@ -211,6 +256,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                     onOpenPodcast = openPodcast,
                     onExplore = { nav.navigate("explore") { launchSingleTop = true } },
                     onOpenSettings = { nav.navigate("settings") },
+                    updateButton = { UpdateButton(container.updates, scope) },
                 )
             }
             composable("explore") { ExploreScreen(repo, openPodcast) }

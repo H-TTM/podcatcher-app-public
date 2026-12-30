@@ -85,6 +85,7 @@ fun HomeScreen(
     onOpenPodcast: (String) -> Unit,
     onExplore: () -> Unit,
     onOpenSettings: () -> Unit,
+    updateButton: @Composable () -> Unit = {},
 ) {
     val vm = viewModel { HomeViewModel(repo) }
     val podcasts by vm.podcasts.collectAsStateWithLifecycle()
@@ -95,7 +96,10 @@ fun HomeScreen(
                 // Lightning-bolt blue in dark mode, like the icon; the normal black in light mode.
                 Text("Podcatcher", color = if (app.podcatcher.ui.LocalDarkTheme.current) app.podcatcher.ui.LightningBlue else androidx.compose.ui.graphics.Color.Unspecified)
             },
-            actions = { IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "Settings") } },
+            actions = {
+                updateButton()
+                IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "Settings") }
+            },
         )
         val list = podcasts ?: return@Column
         if (list.isEmpty()) {

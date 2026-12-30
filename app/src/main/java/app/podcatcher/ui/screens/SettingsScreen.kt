@@ -259,7 +259,7 @@ fun SettingsScreen(
             Text("App", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 32.dp))
             Text(
                 "Version ${app.podcatcher.BuildConfig.VERSION_NAME}. Updates come from GitHub; when there's a new one you'll see " +
-                    "Update available at the bottom of the screen.",
+                    "Update available at the bottom of the screen, and the update button on Home turns blue.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 24.dp)) {
