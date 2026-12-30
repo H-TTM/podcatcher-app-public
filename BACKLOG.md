@@ -28,7 +28,11 @@ Ideas discussed but not built yet.
   the same episodes and score how closely its skips match the key, so models can be compared fairly
   before switching.
   Part done: Settings can re-run the approved episodes with the chosen AI and compare ads, times and cost
-  with the approved result. Still to do: answer keys marked by hand.
+  with the approved result. Still to do: correcting the skips, below.
+- **Correct the skips, then approve.** Only episodes the AI got right can be approved, so the eval set
+  leans towards easy ones. On an episode's Ads section, let the listener mark a missed ad, remove a wrong
+  skip, or adjust where one starts and ends, then save the corrected times as the approved answer (and use
+  them for playback). Wait until a few real mistakes have turned up, to see which corrections matter.
 
 ## Import and export from other podcast apps
 - **Subscriptions:** done. Import and export OPML in Settings.
