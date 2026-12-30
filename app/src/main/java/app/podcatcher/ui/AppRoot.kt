@@ -157,7 +157,7 @@ private fun shareFile(context: android.content.Context, name: String, text: Stri
 }
 
 @Composable
-fun AppRoot(container: AppContainer, player: PlayerController, onHomeShown: (Boolean) -> Unit = {}) {
+fun AppRoot(container: AppContainer, player: PlayerController, onBlueBanner: (Boolean) -> Unit = {}) {
     val repo = container.repository
     val scope = container.appScope
     val nav = rememberNavController()
@@ -177,7 +177,10 @@ fun AppRoot(container: AppContainer, player: PlayerController, onHomeShown: (Boo
     val tabs = baseTabs + listOfNotNull(costsTab.takeIf { adSkipEnabled })
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
-    androidx.compose.runtime.LaunchedEffect(route) { if (route != null) onHomeShown(route == "home") }
+    var selectingDownloads by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(route, selectingDownloads) {
+        if (route != null) onBlueBanner(route == "home" || route == "downloads" && selectingDownloads)
+    }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     // Episodes the user tapped, so the episode page opens instantly.
     val openedEpisodes = remember { mutableStateMapOf<String, EpisodeEntity>() }
@@ -287,7 +290,7 @@ fun AppRoot(container: AppContainer, player: PlayerController, onHomeShown: (Boo
             composable("history") {
                 HistoryScreen(ctx, actions, onClear = { scope.launch { repo.clearHistory() } }, onBack = { nav.popBackStack() })
             }
-            composable("downloads") { DownloadsScreen(ctx, actions, onBack = { nav.popBackStack() }) }
+            composable("downloads") { DownloadsScreen(ctx, actions, onSelecting = { selectingDownloads = it }, onBack = { nav.popBackStack() }) }
             composable("costs") { CostsScreen(container.usage.entries) }
             composable("settings") { SettingsScreen(
                     container.credentials, container.settings,

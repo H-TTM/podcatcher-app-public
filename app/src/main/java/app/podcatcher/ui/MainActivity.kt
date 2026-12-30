@@ -57,14 +57,14 @@ class MainActivity : ComponentActivity() {
             PodcatcherTheme(themeMode) {
                 // Keep the clock and battery icons readable when the app's theme differs from the phone's.
                 val dark = LocalDarkTheme.current
-                var onHome by remember { mutableStateOf(true) }
-                LaunchedEffect(dark, onHome) {
+                var blueTop by remember { mutableStateOf(true) }
+                LaunchedEffect(dark, blueTop) {
                     val clear = android.graphics.Color.TRANSPARENT
                     fun style(darkBehind: Boolean) = if (darkBehind) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
-                    // Home's blue banner runs behind the clock, so its icons are black there in both themes.
-                    enableEdgeToEdge(statusBarStyle = style(dark && !onHome), navigationBarStyle = style(dark))
+                    // The blue banner (Home, selecting downloads) runs behind the clock, so its icons are black there in both themes.
+                    enableEdgeToEdge(statusBarStyle = style(dark && !blueTop), navigationBarStyle = style(dark))
                 }
-                AppRoot(appContainer, player, onHomeShown = { onHome = it })
+                AppRoot(appContainer, player, onBlueBanner = { blueTop = it })
             }
         }
     }

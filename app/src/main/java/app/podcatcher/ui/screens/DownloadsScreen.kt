@@ -1,7 +1,10 @@
 package app.podcatcher.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,14 +18,31 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,18 +52,48 @@ import app.podcatcher.ui.DownloadButton
 import app.podcatcher.ui.EpisodeArtwork
 import app.podcatcher.ui.EpisodeActions
 import app.podcatcher.ui.EpisodeContext
+import app.podcatcher.ui.LightningBlue
+import app.podcatcher.ui.OnBanner
 import app.podcatcher.ui.formatMinutes
 import app.podcatcher.ui.rememberAdStatus
 import app.podcatcher.ui.formatDate
 import app.podcatcher.ui.listenProgress
 import app.podcatcher.ui.ListenProgressBar
 
-/** Everything downloaded, newest episode first, with air date, played status and a progress bar. */
+/**
+ * Everything downloaded, newest episode first, with air date, played status and a progress bar.
+ * Hold one to select several and delete them together. [onSelecting] says when the blue banner is up.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun DownloadsScreen(ctx: EpisodeContext, actions: EpisodeActions, onBack: () -> Unit) {
+fun DownloadsScreen(ctx: EpisodeContext, actions: EpisodeActions, onSelecting: (Boolean) -> Unit = {}, onBack: () -> Unit) {
     val items = ctx.downloads.values.filter { it.episode != null }.sortedByDescending { it.episode!!.pubDate }
+    var picked by rememberSaveable { mutableStateOf(emptySet<String>()) }
+    // Anything deleted some other way drops out of the selection.
+    val selected = items.map { it.id }.filter { it in picked }
+    val selecting = selected.isNotEmpty()
+    val toggle = { id: String -> picked = if (id in picked) picked - id else picked + id }
+    val haptics = LocalHapticFeedback.current
+    BackHandler(enabled = selecting) { picked = emptySet() }
+    LaunchedEffect(selecting) { onSelecting(selecting) }
+    DisposableEffect(Unit) { onDispose { onSelecting(false) } }
+
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(title = { Text("Downloads") }, navigationIcon = { BackButton(onBack) })
+        if (selecting) TopAppBar(
+            title = { Text("${selected.size} selected", fontWeight = FontWeight.Medium) },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = LightningBlue, titleContentColor = OnBanner, actionIconContentColor = OnBanner,
+            ),
+            actions = {
+                IconButton(onClick = {
+                    selected.forEach(actions.removeDownload)
+                    picked = emptySet()
+                }) { Icon(Icons.Filled.Delete, "Delete selected downloads") }
+                TextButton(onClick = { picked = emptySet() }, colors = ButtonDefaults.textButtonColors(contentColor = OnBanner)) {
+                    Text("Cancel")
+                }
+            },
+        ) else TopAppBar(title = { Text("Downloads") }, navigationIcon = { BackButton(onBack) })
         if (items.isEmpty()) {
             EmptyState("Nothing downloaded yet.\nTap the download button next to any episode.")
             return@Column
@@ -60,7 +110,16 @@ fun DownloadsScreen(ctx: EpisodeContext, actions: EpisodeActions, onBack: () -> 
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clickable { actions.openEpisode(ep) }
+                        .background(if (ep.id in selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                        .combinedClickable(
+                            onLongClickLabel = "Select",
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                if (ep.id !in picked) toggle(ep.id)
+                            },
+                            onClick = { if (selecting) toggle(ep.id) else actions.openEpisode(ep) },
+                        )
+                        .semantics { if (selecting) this.selected = ep.id in selected }
                         .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -114,7 +173,10 @@ fun DownloadsScreen(ctx: EpisodeContext, actions: EpisodeActions, onBack: () -> 
                             }
                         }
                     }
-                    DownloadButton(item, onDownload = { actions.download(ep) }, onRemove = { actions.removeDownload(ep.id) })
+                    if (selecting) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        if (ep.id in selected) Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
+                        else Icon(Icons.Outlined.Circle, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else DownloadButton(item, onDownload = { actions.download(ep) }, onRemove = { actions.removeDownload(ep.id) })
                 }
                 HorizontalDivider()
             }
