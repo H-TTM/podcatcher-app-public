@@ -118,6 +118,36 @@ data class EarlyCheck(
 data class SentPart(val position: Long, val size: Long, val fileLength: Long, val lines: List<TranscriptLine>)
 
 /**
+ * Whether two transcripts are of the same audio file. Shows put different ads in each download, which
+ * moves everything after them, so the same words then turn up at different times. True if it can't tell.
+ */
+fun sameRecording(a: List<TranscriptLine>, b: List<TranscriptLine>): Boolean {
+    if (a.isEmpty() || b.isEmpty()) return true
+    if (kotlin.math.abs(a.last().endSec - b.last().endSec) > 15) return false
+    val x = phraseTimes(a)
+    val y = phraseTimes(b)
+    val shared = x.keys.filter { it in y }
+    if (shared.size < 20) return true
+    return shared.count { kotlin.math.abs(x.getValue(it) - y.getValue(it)) <= 5 } >= shared.size * 0.9
+}
+
+/** Roughly when each six-word phrase is said, leaving out any that are said more than once. */
+private fun phraseTimes(lines: List<TranscriptLine>): Map<String, Double> {
+    val gap = Regex("[^\\p{L}\\p{N}']+")
+    val words = lines.flatMap { line ->
+        val inLine = line.text.lowercase().split(gap).filter { it.isNotEmpty() }
+        inLine.mapIndexed { i, word -> word to line.startSec + (line.endSec - line.startSec) * i / inLine.size }
+    }
+    val times = HashMap<String, Double>()
+    val repeated = HashSet<String>()
+    for (i in 0..words.size - 6) {
+        val phrase = (i until i + 6).joinToString(" ") { words[it].first }
+        if (times.put(phrase, words[i].second) != null) repeated += phrase
+    }
+    return times - repeated
+}
+
+/**
  * Saved transcripts (one per checked episode, deleted with the download) and the eval set
  * (kept for good, separately from downloads). All on the device, under the app's own files.
  */
@@ -158,9 +188,14 @@ class EvalSet(context: Context) {
     data class RunStatus(val running: Boolean, val text: String)
     val runStatus = MutableStateFlow<RunStatus?>(null)
 
+    /** [heard] is the transcript of a new check. If the show has swapped its ads since the approved download, it isn't compared. */
     @Synchronized
-    fun addRun(id: String, found: List<AdSegment>, at: Long, ai: AdReader?, source: String?, usage: Usage?, findAdsMs: Long?) {
+    fun addRun(
+        id: String, found: List<AdSegment>, at: Long, ai: AdReader?, source: String?, usage: Usage?, findAdsMs: Long?,
+        heard: List<TranscriptLine>? = null,
+    ) {
         val case = _cases.value[id] ?: return
+        if (heard != null && !sameRecording(case.transcript, heard)) return
         put(case.copy(runs = case.runs + EvalRun.of(case.segments, found, at, false, ai, source, usage, findAdsMs)))
     }
 

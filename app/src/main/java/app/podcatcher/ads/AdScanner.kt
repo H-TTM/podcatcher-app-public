@@ -252,7 +252,7 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             app.evalSet.removeEarly(id)
             done.edit().putLong(id, now).apply()
             store.set(id, AdScan(AdScanStatus.DONE, result.segments, source = result.source, usage = result.usage, times = times, reader = result.reader))
-            app.evalSet.addRun(id, result.segments, now, result.reader, result.source.name, result.usage, times.readMs)
+            app.evalSet.addRun(id, result.segments, now, result.reader, result.source.name, result.usage, times.readMs, heard = result.transcript)
             app.evalSet.saveTranscript(id, result.transcript)
             app.usage.add(
                 CostEntry(System.currentTimeMillis(), id, episode.title, episode.podcastTitle, result.source.name, result.usage,
