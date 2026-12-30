@@ -240,6 +240,15 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
                     container.usage.totals,
                     evalCases = evalCases.values,
                     evalStatus = evalStatus,
+                    evalCandidates = downloads.values
+                        .filter { it.status == app.podcatcher.playback.DownloadStatus.COMPLETED && it.id !in evalCases }
+                        .mapNotNull { d ->
+                            val scan = adScans[d.id]?.takeIf { it.status == app.podcatcher.ads.AdScanStatus.DONE }
+                            if (d.episode == null || scan == null) null else app.podcatcher.ads.EvalCandidate(d.episode, scan)
+                        }
+                        .sortedByDescending { it.episode.pubDate },
+                    onAddEval = actions.approveAds,
+                    onOpenEpisode = actions.openEpisode,
                     onRunEval = container.adScanner::runEval,
                     onExportEval = { exportEvalSet(androidContext, container.evalSet.exportJson()) },
                     opmlStatus = opmlStatus,

@@ -77,6 +77,9 @@ data class EvalRun(
     }
 }
 
+/** A downloaded episode that's been checked for ads but isn't in the eval set yet. */
+data class EvalCandidate(val episode: EpisodeEntity, val scan: AdScan)
+
 /** One AI's results added up over the approved episodes it has checked (its latest run of each). */
 data class EvalSummary(
     val ai: AdReader?, val approved: Boolean, val episodes: Int, val ads: Int, val skippedSec: Double,

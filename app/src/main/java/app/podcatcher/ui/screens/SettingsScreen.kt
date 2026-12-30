@@ -1,11 +1,15 @@
 package app.podcatcher.ui.screens
 
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.foundation.clickable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import app.podcatcher.ads.UsageTotals
 import app.podcatcher.ads.AdProvider
 import app.podcatcher.ads.AdReader
+import app.podcatcher.ads.EvalCandidate
 import app.podcatcher.ads.EvalCase
+import app.podcatcher.data.db.EpisodeEntity
 import app.podcatcher.ads.EvalSet
 import app.podcatcher.ads.summarise
 import androidx.compose.material.icons.filled.Check
@@ -68,6 +72,9 @@ fun SettingsScreen(
     usageFlow: StateFlow<UsageTotals>,
     evalCases: Collection<EvalCase>,
     evalStatus: EvalSet.RunStatus?,
+    evalCandidates: List<EvalCandidate>,
+    onAddEval: (EpisodeEntity) -> Unit,
+    onOpenEpisode: (EpisodeEntity) -> Unit,
     onRunEval: (AdReader) -> Unit,
     onExportEval: () -> Unit,
     opmlStatus: String?,
@@ -207,6 +214,7 @@ fun SettingsScreen(
                     AdReader.OPENAI -> credentials.openaiKey
                 }
                 EvalSection(evalCases, evalStatus, provider.reader, hasKey = readerKey.isNotBlank(), onRunEval, onExportEval)
+                EvalCandidates(evalCandidates, onAddEval, onOpenEpisode)
             } else Spacer(Modifier.height(24.dp))
             Text("Podcast Index API", style = MaterialTheme.typography.titleMedium)
             Text(
@@ -379,6 +387,36 @@ private fun EvalSection(
         TextButton(onClick = { onRun(reader) }, enabled = ready > 0 && hasKey && !running) { Text("Run with ${reader.label}") }
         TextButton(onClick = onExport, enabled = cases.isNotEmpty() && !running) { Text("Export eval set") }
     }
+}
+
+/** Downloaded episodes that were checked for ads but not marked: a tick adds one, tapping its name opens it. */
+@Composable
+private fun EvalCandidates(list: List<EvalCandidate>, onAdd: (EpisodeEntity) -> Unit, onOpen: (EpisodeEntity) -> Unit) {
+    if (list.isEmpty()) return
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Text("Checked but not marked (${list.size})", style = MaterialTheme.typography.titleSmall)
+    Text(
+        "Tap the tick if an episode's skips were right, to add it to the eval set. Tap its name to open it.",
+        style = MaterialTheme.typography.bodySmall, color = muted,
+    )
+    (if (showAll) list else list.take(5)).forEach { (ep, scan) ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clickable { onOpen(ep) }.padding(vertical = 8.dp)) {
+                Text(ep.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val sec = scan.totalMs / 1000
+                val found = if (scan.segments.isEmpty()) "No ads found"
+                    else "${scan.segments.size} ad${if (scan.segments.size == 1) "" else "s"} · ${sec / 60}m ${sec % 60}s"
+                Text("$found · ${ep.podcastTitle}", style = MaterialTheme.typography.bodySmall, color = muted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = { onAdd(ep) }) {
+                Icon(Icons.Outlined.CheckCircle, "Skips were right: ${ep.title}", tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+    if (list.size > 5) TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Show fewer" else "Show all ${list.size}") }
+    Spacer(Modifier.height(16.dp))
 }
 
 /** What ad checks have cost so far, estimated from token counts and list prices. */
