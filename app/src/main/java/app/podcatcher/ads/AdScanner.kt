@@ -325,6 +325,7 @@ class EvalRunWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val todo = ready.filter { c -> c.runs.none { !it.approved && it.ai == reader && it.at >= askedAt } }
         val done = AtomicInteger(ready.size - todo.size)
         val failed = AtomicInteger(0)
+        var why = ""
         fun progress() { set.runStatus.value = EvalSet.RunStatus(true, "${reader.label}: ${done.get()} of ${ready.size} done…") }
         progress()
         val gate = Semaphore(3)
@@ -333,14 +334,15 @@ class EvalRunWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 todo.map { case ->
                     async {
                         gate.withPermit {
-                            if (runOne(app, case, reader)) done.incrementAndGet() else failed.incrementAndGet()
+                            val problem = runOne(app, case, reader)
+                            if (problem == null) done.incrementAndGet() else { failed.incrementAndGet(); why = problem }
                             progress()
                         }
                     }
                 }.awaitAll()
             }
             set.runStatus.value = EvalSet.RunStatus(false, "${reader.label}: finished ${done.get()} of ${ready.size}" +
-                if (failed.get() > 0) ". The rest failed: try again later." else ".")
+                if (failed.get() > 0) ". The rest failed ($why)." else ".")
             Result.success()
         } catch (e: CancellationException) {
             set.runStatus.value = null
@@ -351,7 +353,9 @@ class EvalRunWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         }
     }
 
-    private suspend fun runOne(app: AppContainer, case: EvalCase, reader: AdReader): Boolean {
+    /** Null when it worked, otherwise what went wrong. */
+    private suspend fun runOne(app: AppContainer, case: EvalCase, reader: AdReader): String? {
+        var problem = "unknown error"
         repeat(3) { attempt ->
             try {
                 val start = System.currentTimeMillis()
@@ -362,17 +366,18 @@ class EvalRunWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                     CostEntry(now, case.episodeId, case.episodeTitle, case.podcastTitle, "EVAL_RUN", usage, checks = 0,
                         adMs = case.segments.sumOf { it.endMs - it.startMs })
                 )
-                return true
+                return null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AdDetectionException) {
-                if ("declined" in e.message.orEmpty()) return false // just this episode
+                if ("declined" in e.message.orEmpty()) return e.message // just this episode
                 throw e
             } catch (e: Exception) {
+                problem = (e as? IOException)?.message ?: "unreadable answer"
                 if (attempt < 2) kotlinx.coroutines.delay(5_000L * (attempt + 1))
             }
         }
-        return false
+        return problem
     }
 
     companion object {

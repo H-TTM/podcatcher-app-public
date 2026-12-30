@@ -228,9 +228,11 @@ class ChatReader private constructor(
                 !r.isSuccessful -> throw IOException("$name error ${r.code}")
             }
             val root = json.parseToJsonElement(text).jsonObject
-            val message = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject?.get("message")?.jsonObject
+            val choice = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+            val message = choice?.get("message")?.jsonObject
             if (!message?.get("refusal")?.jsonPrimitive?.contentOrNull.isNullOrBlank()) throw AdDetectionException("$name declined this episode")
             val content = message?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (choice?.get("finish_reason")?.jsonPrimitive?.contentOrNull == "length") throw IOException("$name's answer was cut off")
             if (content.isBlank()) throw IOException("$name returned an empty answer") // retried by the worker
             val usage = root["usage"] as? JsonObject
             val input = usage?.get("prompt_tokens")?.jsonPrimitive?.longOrNull ?: 0
@@ -249,7 +251,7 @@ class ChatReader private constructor(
                 // JSON mode needs the word "json" and an example of the shape in the prompt.
                 put("messages", messages(system + "\n\n" + JSON_INSTRUCTIONS, user))
                 putJsonObject("response_format") { put("type", "json_object") }
-                put("max_tokens", 4000)
+                put("max_tokens", 16000) // includes the model's thinking
                 put("stream", false)
             }
         }
