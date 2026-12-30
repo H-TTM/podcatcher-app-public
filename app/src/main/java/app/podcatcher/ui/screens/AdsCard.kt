@@ -170,7 +170,8 @@ private fun secs(ms: Long): String {
 private fun scanTimeRows(t: ScanTimes): List<Pair<String, String>> = buildList {
     val listen = t.listenMs
     if (t.checkedEarly && listen != null) add("Ad-free listening after download" to if (listen < 1000) "Straight away" else secs(listen))
-    if (t.waitMs >= 1000) add("Waiting to start" to secs(t.waitMs))
+    if (t.aheadBytes > 0) add("Sent and transcribed while downloading" to "%.1f MB".format(t.aheadBytes / 1e6))
+    if (t.waitMs >= 1000) add((if (t.aheadBytes > 0) "Finishing the last pieces" else "Waiting to start") to secs(t.waitMs))
     if (t.shrinkMs > 0) add("Shrinking the audio" to secs(t.shrinkMs))
     if (t.transcribeMs > 0) {
         add((if (t.uploadBytes > 0) "Sending %.1f MB and transcribing".format(t.uploadBytes / 1e6) else "Transcribing") to secs(t.transcribeMs))

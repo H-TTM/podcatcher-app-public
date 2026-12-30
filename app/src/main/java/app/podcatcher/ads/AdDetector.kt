@@ -90,7 +90,9 @@ class AdDetector(
      * or Deepgram, and its model reads the transcript: DeepSeek, Claude or OpenAI.
      */
     suspend fun detect(
-        episode: EpisodeEntity, cache: Cache, provider: AdProvider, keys: Keys, early: EarlyCheck? = null, progress: OnProgress = {},
+        episode: EpisodeEntity, cache: Cache, provider: AdProvider, keys: Keys, early: EarlyCheck? = null,
+        /** Pieces already transcribed while the episode downloaded. */
+        parts: List<SentPart> = emptyList(), progress: OnProgress = {},
     ): Result =
         withContext(Dispatchers.IO) {
             val audioSec = audioDurationSec(cache, episode.audioUrl)
@@ -110,14 +112,19 @@ class AdDetector(
                     val lines: List<TranscriptLine>
                     val transcription: Usage
                     val times: ScanTimes
-                    if (early != null && audioSec != null) {
-                        // The start was transcribed while downloading: only the rest is sent now.
-                        val rest = groq.transcribeRest(episode, cache, keys.groq, audioSec, early.bytes, progress)
-                        lines = (early.lines + rest).sortedBy { it.startSec }
-                        val minutes = ((audioSec - early.upToSec) / 60).coerceAtLeast(0.0)
-                        transcription = early.usage + Usage(audioMinutes = minutes, costUsd = minutes * Prices.GROQ_PER_MINUTE)
-                        times = ScanTimes(uploadBytes = CachedAudio.length(cache, episode.audioUrl) - early.bytes,
-                            transcribeMs = System.currentTimeMillis() - t0)
+                    val length = CachedAudio.length(cache, episode.audioUrl)
+                    val sent = parts.filter { it.fileLength == length }
+                        .ifEmpty { listOfNotNull(early?.let { SentPart(0, it.bytes, length, it.lines) }) }
+                    if (sent.isNotEmpty() && audioSec != null) {
+                        // Transcribed while downloading: only what's missing is sent now.
+                        val missing = GroqTranscriber.missing(sent, length)
+                        val rest = groq.transcribeRanges(episode, cache, keys.groq, audioSec, length, missing, progress)
+                        lines = (sent.flatMap { p -> p.lines.shifted(audioSec * p.position / length) } + rest).sortedBy { it.startSec }
+                        val minutes = ((audioSec - (early?.upToSec ?: 0.0)) / 60).coerceAtLeast(0.0)
+                        transcription = (early?.usage ?: Usage()) + Usage(audioMinutes = minutes, costUsd = minutes * Prices.GROQ_PER_MINUTE)
+                        val now = missing.sumOf { it.second }
+                        times = ScanTimes(uploadBytes = now, aheadBytes = length - now,
+                            transcribeMs = if (now > 0) System.currentTimeMillis() - t0 else 0)
                     } else {
                         val t = groq.transcribe(context, episode, cache, keys.groq, audioSec, progress)
                         lines = t.lines
@@ -165,15 +172,22 @@ class AdDetector(
             }
         }
 
+    private fun List<Line>.shifted(sec: Double) = map { it.copy(startSec = it.startSec + sec, endSec = it.endSec + sec) }
+
+    /** Transcribes one piece of an MP3 that's still downloading; the full check puts the pieces together. */
+    suspend fun transcribePart(episode: EpisodeEntity, cache: Cache, keys: Keys, position: Long, size: Long, fileLength: Long): SentPart =
+        withContext(Dispatchers.IO) {
+            SentPart(position, size, fileLength, groq.transcribePart(episode, cache, keys.groq, position, size))
+        }
+
     /**
-     * Checks the first [bytes] of an episode that's still downloading (when Groq transcribes), so
-     * its ads can be skipped straight away. [upToSec] is how far into the episode those bytes go.
+     * Finds the ads in the [lines] of the first [bytes] of an episode that's still downloading, so
+     * they can be skipped straight away. [upToSec] is how far into the episode those bytes go.
      */
     suspend fun earlyCheck(
-        episode: EpisodeEntity, cache: Cache, provider: AdProvider, keys: Keys, bytes: Long, upToSec: Double,
+        episode: EpisodeEntity, provider: AdProvider, keys: Keys, lines: List<TranscriptLine>, bytes: Long, upToSec: Double,
     ): EarlyCheck =
         withContext(Dispatchers.IO) {
-            val lines = groq.transcribeStart(episode, cache, keys.groq, bytes) {}
             val minutes = upToSec / 60
             val transcription = Usage(audioMinutes = minutes, costUsd = minutes * Prices.GROQ_PER_MINUTE)
             if (lines.isEmpty()) return@withContext EarlyCheck(bytes, upToSec, lines, emptyList(), transcription, System.currentTimeMillis())

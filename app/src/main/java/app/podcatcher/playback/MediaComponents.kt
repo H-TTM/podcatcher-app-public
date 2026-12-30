@@ -10,7 +10,11 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.offline.DownloadManager
+import androidx.media3.exoplayer.offline.Download
 import app.podcatcher.USER_AGENT
+import app.podcatcher.data.db.EpisodeEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -40,4 +44,14 @@ class MediaComponents(context: Context) {
     val downloadManager = DownloadManager(
         context, databaseProvider, downloadCache, httpDataSourceFactory, Executors.newFixedThreadPool(2),
     ).apply { maxParallelDownloads = 2 }
+
+    /**
+     * What to play for [episode]: its downloaded copy whenever there is one, wherever play was tapped.
+     * The copy is filed under the address it was downloaded from, which the feed may since have changed.
+     */
+    suspend fun sourceFor(episode: EpisodeEntity): String = withContext(Dispatchers.IO) {
+        val download = runCatching { downloadManager.downloadIndex.getDownload(episode.id) }.getOrNull()
+        if (download?.state == Download.STATE_COMPLETED || download?.state == Download.STATE_DOWNLOADING) download.request.uri.toString()
+        else episode.audioUrl
+    }
 }

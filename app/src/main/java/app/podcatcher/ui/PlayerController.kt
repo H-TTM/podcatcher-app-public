@@ -13,6 +13,7 @@ import app.podcatcher.data.PodcastRepository
 import app.podcatcher.data.db.EpisodeEntity
 import app.podcatcher.playback.PlaybackService
 import app.podcatcher.playback.PlayerCommands
+import app.podcatcher.playback.episode
 import app.podcatcher.playback.toMediaItem
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.MainScope
@@ -46,7 +47,12 @@ data class PlayerUiState(
 }
 
 /** UI-side handle on PlaybackService via a MediaController. */
-class PlayerController(context: Context, private val repo: PodcastRepository) {
+class PlayerController(
+    context: Context,
+    private val repo: PodcastRepository,
+    /** The address to play an episode from: its downloaded copy if there is one. */
+    private val sourceFor: suspend (EpisodeEntity) -> String,
+) {
     private val appContext = context.applicationContext
     private val scope = MainScope()
     private val _state = MutableStateFlow(PlayerUiState())
@@ -113,9 +119,10 @@ class PlayerController(context: Context, private val repo: PodcastRepository) {
         if (c.currentMediaItem != null) return // still playing or loaded from this run
         scope.launch {
             val episode = repo.lastPlayed() ?: return@launch
+            val item = episode.toMediaItem(sourceFor(episode))
             if (c.currentMediaItem != null) return@launch
             c.playWhenReady = false
-            c.setMediaItem(episode.toMediaItem(), repo.resumePosition(episode.id))
+            c.setMediaItem(item, repo.resumePosition(episode.id))
             c.prepare()
         }
     }
@@ -123,13 +130,12 @@ class PlayerController(context: Context, private val repo: PodcastRepository) {
     fun play(episode: EpisodeEntity) {
         val c = controller ?: return
         if (c.currentMediaItem?.mediaId == episode.id) {
-            if (c.playbackState == Player.STATE_IDLE) c.prepare()
             if (c.playbackState == Player.STATE_ENDED) c.seekTo(0)
-            c.play()
+            resume(c)
             return
         }
         scope.launch {
-            c.setMediaItem(episode.toMediaItem(), repo.resumePosition(episode.id))
+            c.setMediaItem(episode.toMediaItem(sourceFor(episode)), repo.resumePosition(episode.id))
             c.prepare()
             c.play()
         }
@@ -137,7 +143,20 @@ class PlayerController(context: Context, private val repo: PodcastRepository) {
 
     fun togglePlayPause() {
         val c = controller ?: return
-        if (c.isPlaying) c.pause() else {
+        if (c.isPlaying) c.pause() else resume(c)
+    }
+
+    /** Carries on with the loaded episode, moving to its downloaded copy (or back to the feed) if that changed meanwhile. */
+    private fun resume(c: MediaController) {
+        scope.launch {
+            val item = c.currentMediaItem
+            val episode = item?.episode()
+            if (episode != null) {
+                val source = sourceFor(episode)
+                if (c.currentMediaItem?.mediaId == episode.id && item.requestMetadata.mediaUri?.toString() != source) {
+                    c.setMediaItem(episode.toMediaItem(source), c.currentPosition)
+                }
+            }
             if (c.playbackState == Player.STATE_IDLE) c.prepare()
             c.play()
         }

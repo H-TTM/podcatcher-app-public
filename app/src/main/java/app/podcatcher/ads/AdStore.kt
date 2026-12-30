@@ -53,6 +53,7 @@ data class ScanTimes(
     val waitMs: Long = 0,        // from asking (or the download finishing) to the check starting
     val shrinkMs: Long = 0,      // making the small copy for upload
     val uploadBytes: Long = 0,
+    val aheadBytes: Long = 0,    // already sent and transcribed while the episode downloaded
     val transcribeMs: Long = 0,  // upload + transcription
     val readMs: Long = 0,        // the AI reading the transcript
     /** From the download finishing to ad-free listening: the early check of the start can make this 0. */

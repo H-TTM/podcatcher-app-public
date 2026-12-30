@@ -6,6 +6,11 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import app.podcatcher.AppContainer
 import android.content.Context
 import androidx.annotation.OptIn
@@ -211,9 +216,9 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             return Result.failure()
         }
         // Prefer the stored episode: it has the feed's transcript link, which older downloads didn't record.
-        val episode = app.repository.findEpisode(id) ?: runCatching {
+        val episode = (app.repository.findEpisode(id) ?: runCatching {
             Json { ignoreUnknownKeys = true }.decodeFromString(EpisodeEntity.serializer(), String(download.request.data))
-        }.getOrNull() ?: return Result.failure()
+        }.getOrNull())?.downloadedAs(download) ?: return Result.failure()
 
         val scanner = app.adScanner
         val hasFeedPath = episode.transcriptUrl != null && scanner.keys.readerFor(app.settings.adProvider.value) != null
@@ -233,7 +238,7 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         store.set(id, AdScan(AdScanStatus.ANALYSING, earlyAds, partialUpToSec = early?.upToSec))
         val startedAt = System.currentTimeMillis()
         return try {
-            val result = app.adDetector.detect(episode, media.downloadCache, app.settings.adProvider.value, scanner.keys, early) { p ->
+            val result = app.adDetector.detect(episode, media.downloadCache, app.settings.adProvider.value, scanner.keys, early, app.evalSet.parts(id)) { p ->
                 store.set(id, AdScan(AdScanStatus.ANALYSING, earlyAds, partialUpToSec = early?.upToSec, progress = p))
             }
             val now = System.currentTimeMillis()
@@ -286,6 +291,10 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     }
 }
 
+/** The episode with the address its downloaded copy is filed under, in case the feed has changed it since. */
+@OptIn(UnstableApi::class)
+private fun EpisodeEntity.downloadedAs(download: Download) = copy(audioUrl = download.request.uri.toString())
+
 /** Fetches the transcript for an approved eval episode that was checked before transcripts were kept. */
 @OptIn(UnstableApi::class)
 class EvalTranscriptWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -296,7 +305,7 @@ class EvalTranscriptWorker(context: Context, params: WorkerParameters) : Corouti
         val media = withContext(Dispatchers.Main) { app.media }
         val download = withContext(Dispatchers.IO) { media.downloadManager.downloadIndex.getDownload(id) }
         if (download?.state != Download.STATE_COMPLETED) return Result.failure() // deleted before it ran
-        val episode = app.repository.findEpisode(id) ?: return Result.failure()
+        val episode = app.repository.findEpisode(id)?.downloadedAs(download) ?: return Result.failure()
         return try {
             val (lines, usage) = app.adDetector.transcribeOnly(episode, media.downloadCache, app.adScanner.keys)
             app.evalSet.saveTranscript(id, lines)
@@ -387,9 +396,11 @@ class EvalRunWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 }
 
 /**
- * Checks the first 10 minutes of an episode while it's still downloading, so its ads are skipped
- * straight away; the full check later reuses this transcript. Always ends in success, because the
- * full check is queued after it and would otherwise be cancelled too.
+ * Works through an episode while it's still downloading. The first 10 minutes are checked for ads
+ * as soon as they arrive, so they're skipped straight away; the rest is transcribed piece by piece
+ * as it lands, which leaves the full check only the ads to find. Always ends in success, because the
+ * full check is queued after it and would otherwise be cancelled too. Anything that fails or doesn't
+ * get done here is simply left for the full check.
  */
 @OptIn(UnstableApi::class)
 class EarlyAdWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -414,13 +425,15 @@ class EarlyAdWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val app = applicationContext.appContainer
         val media = withContext(Dispatchers.Main) { app.media }
         val cache = media.downloadCache
+        suspend fun download() = withContext(Dispatchers.IO) { media.downloadManager.downloadIndex.getDownload(id) }
         var episode: EpisodeEntity? = app.repository.findEpisode(id)
         val deadline = System.currentTimeMillis() + 60 * 60 * 1000L
         var bytes: Long
+        var length: Long
         // Wait until the first 10 minutes are on the phone.
         while (true) {
             if (isStopped || System.currentTimeMillis() > deadline) return
-            val download = withContext(Dispatchers.IO) { media.downloadManager.downloadIndex.getDownload(id) }
+            val download = download()
             if (download != null) {
                 if (download.state == Download.STATE_COMPLETED || download.state == Download.STATE_FAILED ||
                     download.state == Download.STATE_REMOVING
@@ -429,30 +442,78 @@ class EarlyAdWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                     Json { ignoreUnknownKeys = true }.decodeFromString(EpisodeEntity.serializer(), String(download.request.data))
                 }.getOrNull()
             }
+            episode = download?.let { episode?.downloadedAs(it) } ?: episode
             val ep = episode
             if (ep != null) {
                 // Only worth it for long MP3s (which can be cut anywhere) without a transcript in the feed.
                 if (ep.transcriptUrl != null || CachedAudio.mimeType(ep.audioUrl) != "audio/mpeg" || ep.durationSec < 15 * 60) return
-                val length = CachedAudio.length(cache, ep.audioUrl).takeIf { it > 0 } ?: download?.contentLength ?: -1
+                length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(ep.audioUrl))
+                    .takeIf { it > 0 } ?: download?.contentLength ?: -1
                 if (length > 0) {
                     bytes = length * EARLY_SEC / ep.durationSec
                     if (cache.getCachedLength(ep.audioUrl, 0, bytes) >= bytes) break
                 }
             }
-            kotlinx.coroutines.delay(2000)
+            delay(POLL_MS)
         }
         val ep = episode ?: return
-        val early = app.adDetector.earlyCheck(ep, cache, app.settings.adProvider.value, app.adScanner.keys, bytes, EARLY_SEC.toDouble())
-        val store = app.adStore
-        if (store.get(id)?.status == AdScanStatus.DONE) return // the full check got there first
-        app.evalSet.saveEarly(id, early)
-        if (store.get(id)?.status != AdScanStatus.ANALYSING) {
-            val waiting = store.get(id) ?: return // deleted meanwhile
-            store.set(id, waiting.copy(segments = early.segments, partialUpToSec = early.upToSec))
+        val keys = app.adScanner.keys
+        val provider = app.settings.adProvider.value
+        val saved = app.evalSet.parts(id).filter { it.fileLength == length } // from before Android stopped this check, if it did
+        val sendUntil = System.currentTimeMillis() + SEND_FOR_MS
+        val gaveUp = AtomicBoolean(false)
+
+        suspend fun transcribe(position: Long, size: Long): SentPart? = saved.find { it.position == position && it.size == size } ?: try {
+            app.adDetector.transcribePart(ep, cache, keys, position, size, length).also {
+                currentCoroutineContext().ensureActive() // not if the download was deleted meanwhile
+                app.evalSet.savePart(id, it)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            gaveUp.set(true) // e.g. over Groq's limit: send no more now, the full check retries patiently
+            null
+        }
+
+        coroutineScope {
+            launch {
+                if (app.evalSet.early(id) != null) return@launch
+                val start = transcribe(0, bytes) ?: return@launch
+                val early = try {
+                    app.adDetector.earlyCheck(ep, provider, keys, start.lines, bytes, EARLY_SEC.toDouble())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    return@launch
+                }
+                ensureActive()
+                val waiting = app.adStore.get(id) ?: return@launch // deleted meanwhile
+                app.evalSet.saveEarly(id, early)
+                app.adStore.set(id, waiting.copy(segments = early.segments, partialUpToSec = early.upToSec))
+            }
+            val gate = Semaphore(PARALLEL)
+            for ((position, size) in GroqTranscriber.cut(bytes, length, PIECE)) {
+                // Wait for this piece to land.
+                while (cache.getCachedLength(ep.audioUrl, position, size) < size) {
+                    val state = download()?.state
+                    if (state == null || state == Download.STATE_FAILED || state == Download.STATE_REMOVING ||
+                        state == Download.STATE_COMPLETED && cache.getCachedLength(ep.audioUrl, position, size) < size ||
+                        gaveUp.get() || System.currentTimeMillis() > sendUntil
+                    ) return@coroutineScope
+                    delay(POLL_MS)
+                }
+                launch { gate.withPermit { if (!gaveUp.get()) transcribe(position, size) } }
+            }
         }
     }
 
     private companion object {
         const val EARLY_SEC = 600L
+        const val POLL_MS = 500L
+        /** Size of each piece sent while downloading, and how many go up at once. */
+        const val PIECE = 6L * 1024 * 1024
+        const val PARALLEL = 3
+        /** On a slow download, stop here and leave the rest to the full check, as Android limits long urgent work. */
+        const val SEND_FOR_MS = 5 * 60 * 1000L
     }
 }

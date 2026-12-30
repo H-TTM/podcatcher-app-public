@@ -177,7 +177,7 @@ private fun LatestEpisodes(
             HorizontalDivider()
         }
         items(episodes.orEmpty(), key = { it.id }) { ep ->
-            EpisodeCard(ep, ctx, actions, showPodcast = true)
+            EpisodeCard(ep, ctx, actions, showPodcast = true, showDownloadStatus = true)
             HorizontalDivider()
         }
     }

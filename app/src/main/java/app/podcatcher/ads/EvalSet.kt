@@ -113,6 +113,10 @@ data class EarlyCheck(
     val readyAt: Long,
 )
 
+/** A piece of an MP3 transcribed while the rest was still downloading. Its lines are timed from the piece's own start. */
+@Serializable
+data class SentPart(val position: Long, val size: Long, val fileLength: Long, val lines: List<TranscriptLine>)
+
 /**
  * Saved transcripts (one per checked episode, deleted with the download) and the eval set
  * (kept for good, separately from downloads). All on the device, under the app's own files.
@@ -132,6 +136,19 @@ class EvalSet(context: Context) {
 
     fun removeEarly(id: String) {
         name(earlyDir, id).delete()
+        synchronized(partsDir) { name(partsDir, id).delete() }
+    }
+
+    private val partsDir = File(context.filesDir, "early_parts").apply { mkdirs() }
+    private val partList = kotlinx.serialization.builtins.ListSerializer(SentPart.serializer())
+
+    fun parts(id: String): List<SentPart> =
+        runCatching { json.decodeFromString(partList, name(partsDir, id).readText()) }.getOrDefault(emptyList())
+
+    fun savePart(id: String, part: SentPart) = synchronized(partsDir) {
+        val others = parts(id).filter { it.fileLength == part.fileLength && it.position != part.position }
+        runCatching { name(partsDir, id).writeText(json.encodeToString(partList, others + part)) }
+        Unit
     }
     private val _cases = MutableStateFlow(load())
     /** Approved episodes by id. */

@@ -156,7 +156,7 @@ class PlaybackService : MediaSessionService() {
             if (ended != null) repo.savePlayback(ended, duration, duration, completed = true)
             if (stopHere) return@launch
             val next = repo.nextInQueue() ?: return@launch
-            player.setMediaItem(next.toMediaItem(), repo.resumePosition(next.id))
+            player.setMediaItem(next.toMediaItem(appContainer.media.sourceFor(next)), repo.resumePosition(next.id))
             player.prepare()
             player.play()
         }

@@ -24,10 +24,11 @@ object PlayerCommands {
     const val EXTRA_AD_SKIPPED_LABEL = "ad_skipped_label"
 }
 
-fun EpisodeEntity.toMediaItem(): MediaItem = MediaItem.Builder()
+/** [source] is where the sound comes from: the downloaded copy's address, or the feed's. */
+fun EpisodeEntity.toMediaItem(source: String = audioUrl): MediaItem = MediaItem.Builder()
     .setMediaId(id)
-    .setUri(audioUrl)
-    .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(audioUrl.toUri()).build())
+    .setUri(source)
+    .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(source.toUri()).build())
     .setMediaMetadata(
         MediaMetadata.Builder()
             .setTitle(title)

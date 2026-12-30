@@ -124,14 +124,14 @@ fun adWait(scan: AdScan, downloaded: Boolean, network: NetworkKind): AdWait = wh
 
 fun adWaitText(scan: AdScan, wait: AdWait, now: Long): String {
     val reason = when (wait) {
-        AdWait.DOWNLOAD -> if (scan.partialUpToSec != null) "checking the rest after the download" else "Checks for ads after the download"
+        AdWait.DOWNLOAD -> if (scan.partialUpToSec != null) "still checking the rest" else "Checks for ads after the download"
         AdWait.INTERNET -> "Waiting for an internet connection"
         AdWait.WIFI -> "Waiting for Wi-Fi"
         AdWait.RETRY -> {
             val minutes = ((scan.retryAtMs ?: now) - now + 59_999) / 60_000
             "${scan.error ?: "Something went wrong"}, trying again " + if (minutes > 0) "in about $minutes min" else "soon"
         }
-        AdWait.TURN -> "Ad check starting soon"
+        AdWait.TURN -> if (scan.partialUpToSec != null) "still checking the rest" else "Ad check starting soon"
     }
     val start = scan.partialUpToSec?.let { "First ${(it / 60).toInt()} min ready" + earlyAds(scan) + " · " }.orEmpty()
     return start + reason
@@ -258,6 +258,7 @@ fun EpisodeCard(
     ctx: EpisodeContext,
     actions: EpisodeActions,
     showPodcast: Boolean = false,
+    showDownloadStatus: Boolean = false,
     extraMenuItems: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
     val state = ctx.states[episode.id]
@@ -302,6 +303,7 @@ fun EpisodeCard(
                 modifier = Modifier.padding(top = 4.dp, end = 12.dp),
             )
         }
+        if (showDownloadStatus) ctx.downloads[episode.id]?.let { DownloadStatusLine(it, ctx.adScans[episode.id]) }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
             PlayPill(episode, state, ctx.player, actions)
             Spacer(Modifier.width(4.dp))
@@ -311,6 +313,28 @@ fun EpisodeCard(
             EpisodeMenu(episode, ctx, actions, showPodcast, extraMenuItems)
         }
     }
+}
+
+/** How a download is getting on, then its ad check: "Downloading 45%", "Checking for ads…", "3 ads skipped". */
+@Composable
+private fun DownloadStatusLine(item: DownloadItem, scan: AdScan?) {
+    val text = when (item.status) {
+        DownloadStatus.QUEUED -> "Waiting to download"
+        DownloadStatus.DOWNLOADING -> "Downloading ${item.percent.toInt()}%" +
+            (scan?.partialUpToSec?.let { " · first ${(it / 60).toInt()} min ready" } ?: "")
+        DownloadStatus.FAILED -> "Download failed"
+        DownloadStatus.COMPLETED -> rememberAdStatus(scan, downloaded = true) ?: "Downloaded"
+    }
+    val failed = item.status == DownloadStatus.FAILED
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(top = 6.dp, end = 12.dp),
+    )
+    if (item.status == DownloadStatus.COMPLETED) AdCheckProgress(scan, Modifier.padding(top = 4.dp, end = 12.dp))
 }
 
 /** Queue, download and overflow buttons for an episode. */

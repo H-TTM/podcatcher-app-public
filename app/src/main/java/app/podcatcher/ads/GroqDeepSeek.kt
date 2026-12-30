@@ -70,7 +70,7 @@ class GroqTranscriber(private val http: OkHttpClient) {
             }
         }
         if (canCut) {
-            return Transcription(inPieces(episode, cache, key, audioSec!!, length, 0, progress), minutes, 0, length)
+            return Transcription(inPieces(episode, cache, key, audioSec!!, length, cut(0, length, PIECE), progress), minutes, 0, length)
         }
         // Not MP3 and too big to send whole: make a small mono copy on the phone (slow, but it fits).
         val started = System.currentTimeMillis()
@@ -94,15 +94,13 @@ class GroqTranscriber(private val http: OkHttpClient) {
      * at once, and each piece's timings are shifted by where it starts.
      */
     private suspend fun inPieces(
-        episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double, length: Long, from: Long, progress: OnProgress,
+        episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double, length: Long, ranges: List<Pair<Long, Long>>, progress: OnProgress,
     ): List<TranscriptLine> = coroutineScope {
-        val upload = Upload(length - from, progress)
+        val upload = Upload(ranges.sumOf { it.second }, progress)
         val gate = Semaphore(PARALLEL)
-        val starts = generateSequence(from) { it + PIECE }.takeWhile { it < length }.toList()
-        starts.map { position ->
+        ranges.map { (position, size) ->
             async(Dispatchers.IO) {
                 gate.withPermit {
-                    val size = minOf(PIECE, length - position)
                     val offsetSec = audioSec * position / length // exact for constant bitrate, close otherwise
                     send(episode, cache, key, position, size, offsetSec, upload)
                 }
@@ -110,17 +108,30 @@ class GroqTranscriber(private val http: OkHttpClient) {
         }.awaitAll().flatten().sortedBy { it.startSec }
     }
 
-    /** The first [bytes] of an MP3 (which may still be downloading): for checking its start early. */
-    fun transcribeStart(episode: EpisodeEntity, cache: Cache, key: String, bytes: Long, progress: OnProgress): List<TranscriptLine> =
-        send(episode, cache, key, 0, bytes, 0.0, Upload(bytes, progress))
+    /** One piece of an MP3 that may still be downloading; its lines are timed from the piece's own start. */
+    fun transcribePart(episode: EpisodeEntity, cache: Cache, key: String, position: Long, size: Long): List<TranscriptLine> =
+        send(episode, cache, key, position, size, 0.0, Upload(size) {})
 
-    /** The rest of a downloaded MP3 after its first [from] bytes, which were transcribed early. */
-    suspend fun transcribeRest(
-        episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double, from: Long, progress: OnProgress,
-    ): List<TranscriptLine> {
-        val length = CachedAudio.length(cache, episode.audioUrl)
-        if (length <= from) return emptyList()
-        return inPieces(episode, cache, key, audioSec, length, from, progress)
+    /** Just the [ranges] (position to size) of a downloaded MP3 that weren't transcribed while it downloaded. */
+    suspend fun transcribeRanges(
+        episode: EpisodeEntity, cache: Cache, key: String, audioSec: Double, length: Long, ranges: List<Pair<Long, Long>>, progress: OnProgress,
+    ): List<TranscriptLine> = if (ranges.isEmpty()) emptyList() else inPieces(episode, cache, key, audioSec, length, ranges, progress)
+
+    companion object {
+        /** Pieces (position to size) covering [from] until [to]. */
+        fun cut(from: Long, to: Long, piece: Long = PIECE): List<Pair<Long, Long>> =
+            generateSequence(from) { it + piece }.takeWhile { it < to }.map { it to minOf(piece, to - it) }.toList()
+
+        /** What's left of a file of [length] once [parts] are done, in pieces. */
+        fun missing(parts: List<SentPart>, length: Long): List<Pair<Long, Long>> {
+            val gaps = mutableListOf<Pair<Long, Long>>()
+            var at = 0L
+            parts.sortedBy { it.position }.forEach { p ->
+                if (p.position > at) gaps += cut(at, p.position)
+                at = maxOf(at, p.position + p.size)
+            }
+            return gaps + cut(at, length)
+        }
     }
 
     private class TooLarge : Exception()
