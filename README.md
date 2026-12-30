@@ -40,6 +40,7 @@ into **Settings** and stay on your phone.
   - **Groq** transcribes the audio: create a key at [console.groq.com/keys](https://console.groq.com/keys). The free tier is enough for most people.
   - **DeepSeek** finds the ads in the transcript: create a key at [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys) and top up a small balance (it's prepaid, so you can't overspend).
   - Prefer another AI? In Settings, **Checked by** also offers Claude Haiku ([key](https://platform.claude.com/settings/keys)) or OpenAI ([key](https://platform.openai.com/api-keys)) in place of DeepSeek, for about the same price. They need API credit: a Claude or ChatGPT subscription doesn't cover it.
+  - Tip: costs are small (five to ten hour-long episodes a day is roughly 20–40p), but if you'd like a safety net, most providers let you set a monthly spending limit or turn off auto top-up in their billing settings.
 - **Podcast Index** search: a free key from [api.podcastindex.org](https://api.podcastindex.org/signup).
 
 ## Features
