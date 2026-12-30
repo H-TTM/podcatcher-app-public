@@ -28,9 +28,76 @@ data class EvalCase(
     val source: String? = null,
     /** The approved ads: the reference answer. */
     val segments: List<AdSegment>,
+    /** Every check of this episode: first the approved one, then any re-runs with the same or another AI. */
+    val runs: List<EvalRun> = emptyList(),
     /** The transcript the ads were found in; empty until it's been fetched. */
     val transcript: List<TranscriptLine> = emptyList(),
 )
+
+/** What one AI found in an approved episode, how that compares with the approved ads, and what it cost. */
+@Serializable
+data class EvalRun(
+    val at: Long,
+    /** The check you approved, rather than a re-run. */
+    val approved: Boolean,
+    /** Null when it wasn't recorded at the time. */
+    val ai: AdReader?,
+    val model: String?,
+    val ads: Int,
+    val skippedSec: Double,
+    /** Time also in the approved ads, approved time this run missed, and time it would skip that wasn't approved. */
+    val sameSec: Double,
+    val missedSec: Double,
+    val extraSec: Double,
+    /** Cost of finding the ads: the part that differs between AIs. Null if unknown. */
+    val findAdsUsd: Double?,
+    /** Cost of transcribing: 0 for a re-run, which uses the saved transcript. */
+    val transcribeUsd: Double?,
+    val findAdsMs: Long?,
+    val inputTokens: Long?,
+    val outputTokens: Long?,
+    val segments: List<AdSegment>,
+) {
+    companion object {
+        /** [usage] covers the whole check; the transcription part is worked out from the minutes of audio. */
+        fun of(
+            approvedAds: List<AdSegment>, found: List<AdSegment>, at: Long, approved: Boolean, ai: AdReader?,
+            source: String?, usage: Usage?, findAdsMs: Long?,
+        ): EvalRun {
+            val same = found.sumOf { f -> approvedAds.sumOf { a -> (minOf(f.endMs, a.endMs) - maxOf(f.startMs, a.startMs)).coerceAtLeast(0) } }
+            val foundMs = found.sumOf { it.endMs - it.startMs }
+            val approvedMs = approvedAds.sumOf { it.endMs - it.startMs }
+            val transcribe = usage?.let { it.audioMinutes * if (source == AdSource.DEEPGRAM.name) Prices.DEEPGRAM_PER_MINUTE else Prices.GROQ_PER_MINUTE }
+            return EvalRun(
+                at, approved, ai, ai?.model, found.size, foundMs / 1000.0, same / 1000.0, (approvedMs - same) / 1000.0, (foundMs - same) / 1000.0,
+                if (usage == null || transcribe == null) null else (usage.costUsd - transcribe).coerceAtLeast(0.0), transcribe,
+                findAdsMs?.takeIf { it > 0 }, usage?.inputTokens, usage?.outputTokens, found,
+            )
+        }
+    }
+}
+
+/** One AI's results added up over the approved episodes it has checked (its latest run of each). */
+data class EvalSummary(
+    val ai: AdReader?, val approved: Boolean, val episodes: Int, val ads: Int, val skippedSec: Double,
+    /** Share of the time skipped by either this AI or the approved result that both skip. */
+    val samePercent: Int,
+    val findAdsUsd: Double?,
+)
+
+fun summarise(cases: Collection<EvalCase>): List<EvalSummary> =
+    cases.flatMap { c -> c.runs.groupBy { it.approved to it.ai }.values.map { runs -> runs.maxBy { it.at } } }
+        .groupBy { it.approved to it.ai }
+        .map { (key, runs) ->
+            val same = runs.sumOf { it.sameSec }
+            val either = same + runs.sumOf { it.missedSec + it.extraSec }
+            EvalSummary(
+                key.second, key.first, runs.size, runs.sumOf { it.ads }, runs.sumOf { it.skippedSec },
+                if (either <= 0) 100 else (100 * same / either).toInt(),
+                if (runs.any { it.findAdsUsd == null }) null else runs.sumOf { it.findAdsUsd ?: 0.0 },
+            )
+        }
+        .sortedWith(compareBy({ !it.approved }, { it.ai?.ordinal ?: -1 }))
 
 /** The start of an episode checked while it was still downloading, reused by the full check. */
 @Serializable
@@ -67,6 +134,29 @@ class EvalSet(context: Context) {
     /** Approved episodes by id. */
     val cases: StateFlow<Map<String, EvalCase>> = _cases.asStateFlow()
 
+    /** Progress or outcome of re-running the set with an AI. */
+    data class RunStatus(val running: Boolean, val text: String)
+    val runStatus = MutableStateFlow<RunStatus?>(null)
+
+    @Synchronized
+    fun addRun(id: String, found: List<AdSegment>, at: Long, ai: AdReader?, source: String?, usage: Usage?, findAdsMs: Long?) {
+        val case = _cases.value[id] ?: return
+        put(case.copy(runs = case.runs + EvalRun.of(case.segments, found, at, false, ai, source, usage, findAdsMs)))
+    }
+
+    /** Episodes approved before runs were recorded: get the approved check's cost and time from the cost log. */
+    @Synchronized
+    fun fillRuns(log: List<CostEntry>) {
+        _cases.value.values.filter { it.runs.isEmpty() }.forEach { case ->
+            val e = log.filter { it.episodeId == case.episodeId && !it.source.startsWith("EVAL") && it.at <= case.approvedAt }.maxByOrNull { it.at }
+            // Until v2.1.45 only DeepSeek could follow Groq.
+            val ai = AdReader.DEEPSEEK.takeIf { case.source == AdSource.GROQ.name && (e?.at ?: case.approvedAt) < OTHER_AIS_FROM }
+            put(case.copy(runs = listOf(
+                EvalRun.of(case.segments, case.segments, e?.at ?: case.approvedAt, true, ai, case.source, e?.usage, e?.times?.readMs))))
+        }
+    }
+
+    @Synchronized
     fun saveTranscript(id: String, lines: List<TranscriptLine>) {
         if (lines.isEmpty()) return
         runCatching { name(transcripts, id).writeText(json.encodeToString(LINES, lines)) }
@@ -82,15 +172,21 @@ class EvalSet(context: Context) {
     }
 
     /** "Skips were right": saves the episode with its current ads as the reference answer. */
+    @Synchronized
     fun approve(episode: EpisodeEntity, scan: AdScan): EvalCase {
+        val now = System.currentTimeMillis()
         val case = EvalCase(
             episode.id, episode.podcastTitle, episode.title, episode.audioUrl, episode.description, episode.durationSec,
-            System.currentTimeMillis(), scan.source?.name, scan.segments, transcript(episode.id),
+            now, scan.source?.name, scan.segments,
+            if (scan.reader == null) emptyList() // an older check: filled in from the cost log
+            else listOf(EvalRun.of(scan.segments, scan.segments, now, true, scan.reader, scan.source?.name, scan.usage, scan.times?.readMs)),
+            transcript(episode.id),
         )
         put(case)
         return case
     }
 
+    @Synchronized
     fun remove(id: String) {
         name(evalDir, id).delete()
         _cases.value = _cases.value - id
@@ -115,6 +211,8 @@ class EvalSet(context: Context) {
     }
 
     private companion object {
+        /** When v2.1.45 came out (2026-12-30), adding a choice of AI after Groq. */
+        const val OTHER_AIS_FROM = 1798637960000L
         val LINES = ListSerializer(TranscriptLine.serializer())
     }
 }

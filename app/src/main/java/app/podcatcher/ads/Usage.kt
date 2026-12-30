@@ -47,7 +47,7 @@ data class CostEntry(
     val podcastTitle: String,
     val source: String,
     val usage: Usage,
-    /** How many checks this entry stands for: 1, except the carried-over total from older versions. */
+    /** How many checks this entry stands for: 1, except eval re-runs (0) and the carried-over total from older versions. */
     val checks: Int = 1,
     /** Length of the ads this check found. */
     val adMs: Long = 0,
@@ -93,7 +93,7 @@ class UsageTracker(context: Context) {
                 e.episodeId.isEmpty() -> e.copy(adMs = unlogged)
                 else -> scan?.let { e.copy(adMs = it.totalMs) } ?: e
             }
-            if (f.times == null && e.source != "EVAL_TRANSCRIPT" && latestAt[e.episodeId] == e.at) {
+            if (f.times == null && !e.source.startsWith("EVAL") && latestAt[e.episodeId] == e.at) {
                 scan?.times?.takeIf { it.totalMs > 0 }?.let { f = f.copy(times = it) }
             }
             f

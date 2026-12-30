@@ -37,8 +37,6 @@ import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 
-private const val CLAUDE_MODEL = "claude-haiku-5-5"
-
 private const val MAX_TRANSCRIPT_GAP_SEC = 45.0
 
 private typealias Line = TranscriptLine
@@ -65,10 +63,12 @@ class AdDetector(
         val segments: List<AdSegment>, val source: AdSource, val usage: Usage, val times: ScanTimes = ScanTimes(),
         /** The transcript the ads were found in, kept for re-checking with another model. */
         val transcript: List<TranscriptLine> = emptyList(),
+        /** Which AI read the transcript; null when there was nothing to read. */
+        val reader: AdReader? = null,
     )
 
     data class Keys(val groq: String, val deepseek: String, val deepgram: String, val anthropic: String, val openai: String) {
-        private fun has(reader: AdReader) = when (reader) {
+        fun has(reader: AdReader) = when (reader) {
             AdReader.DEEPSEEK -> deepseek
             AdReader.CLAUDE -> anthropic
             AdReader.OPENAI -> openai
@@ -98,7 +98,7 @@ class AdDetector(
                 feedTranscript(episode, audioSec)?.let { lines ->
                     progress(ScanProgress(1, 1, "Finding ads"))
                     val (segments, usage) = findAds(episode, lines, reader, keys)
-                    return@withContext Result(segments, AdSource.FEED_TRANSCRIPT, usage, transcript = lines)
+                    return@withContext Result(segments, AdSource.FEED_TRANSCRIPT, usage, transcript = lines, reader = reader)
                 }
             }
             if (!keys.canUse(provider)) {
@@ -128,7 +128,7 @@ class AdDetector(
                     if (lines.isEmpty()) return@withContext Result(emptyList(), AdSource.GROQ, transcription, times)
                     progress(ScanProgress(4, 4, "Finding ads"))
                     val (segments, usage) = findAds(episode, lines, provider.reader, keys)
-                    Result(segments, AdSource.GROQ, transcription + usage, times.copy(readMs = System.currentTimeMillis() - t1), lines)
+                    Result(segments, AdSource.GROQ, transcription + usage, times.copy(readMs = System.currentTimeMillis() - t1), lines, provider.reader)
                 }
                 false -> {
                     progress(ScanProgress(1, 2, "Uploading and transcribing"))
@@ -138,7 +138,7 @@ class AdDetector(
                     if (lines.isEmpty()) return@withContext Result(emptyList(), AdSource.DEEPGRAM, transcription)
                     progress(ScanProgress(2, 2, "Finding ads"))
                     val (segments, usage) = findAds(episode, lines, provider.reader, keys)
-                    Result(segments, AdSource.DEEPGRAM, transcription + usage, transcript = lines)
+                    Result(segments, AdSource.DEEPGRAM, transcription + usage, transcript = lines, reader = provider.reader)
                 }
             }
         }
@@ -180,6 +180,14 @@ class AdDetector(
             val (segments, usage) = findAds(episode, lines, provider.reader, keys)
             EarlyCheck(bytes, upToSec, lines, segments, transcription + usage, System.currentTimeMillis())
         }
+
+    /** Finds the ads in an approved episode's saved transcript again, to compare one AI with another. */
+    suspend fun rerun(case: EvalCase, reader: AdReader, keys: Keys): Pair<List<AdSegment>, Usage> = withContext(Dispatchers.IO) {
+        val episode = EpisodeEntity(
+            case.episodeId, "", case.podcastTitle, case.episodeTitle, case.audioUrl, 0, case.durationSec, case.description, null,
+        )
+        findAds(episode, case.transcript, reader, keys)
+    }
 
     private fun findAds(episode: EpisodeEntity, lines: List<Line>, reader: AdReader, keys: Keys): Pair<List<AdSegment>, Usage> {
         val prompt = userPrompt(episode, lines)
@@ -287,7 +295,7 @@ class AdDetector(
             .build()
         try {
             val params = MessageCreateParams.builder()
-                .model(CLAUDE_MODEL)
+                .model(AdReader.CLAUDE.model)
                 .maxTokens(16000L)
                 .system(SYSTEM_PROMPT)
                 .outputConfig(

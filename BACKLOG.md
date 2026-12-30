@@ -27,6 +27,8 @@ Ideas discussed but not built yet.
   episodes and save that as an answer key. Run any candidate model (DeepSeek, Kimi, Haiku, Gemini…) on
   the same episodes and score how closely its skips match the key, so models can be compared fairly
   before switching.
+  Part done: Settings can re-run the approved episodes with the chosen AI and compare ads, times and cost
+  with the approved result. Still to do: answer keys marked by hand.
 
 ## Import and export from other podcast apps
 - **Subscriptions:** done. Import and export OPML in Settings.

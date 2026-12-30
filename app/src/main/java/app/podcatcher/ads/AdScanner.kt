@@ -1,5 +1,12 @@
 package app.podcatcher.ads
 
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
+import app.podcatcher.AppContainer
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -40,6 +47,7 @@ class AdScanner(
     private val settings: AppSettings,
     private val credentials: ApiCredentials,
     private val evalSet: EvalSet,
+    private val usage: UsageTracker,
 ) {
     private val prefs = context.getSharedPreferences("ad_requests", Context.MODE_PRIVATE)
 
@@ -97,6 +105,7 @@ class AdScanner(
     fun approve(episode: EpisodeEntity) {
         val scan = store.get(episode.id)?.takeIf { it.status == AdScanStatus.DONE } ?: return
         val case = evalSet.approve(episode, scan)
+        evalSet.fillRuns(usage.entries.value)
         if (case.transcript.isEmpty()) {
             val request = OneTimeWorkRequestBuilder<EvalTranscriptWorker>()
                 .setInputData(workDataOf(AdScanWorker.KEY_ID to episode.id))
@@ -105,6 +114,17 @@ class AdScanner(
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork("eval-transcript:${episode.id}", ExistingWorkPolicy.KEEP, request)
         }
+    }
+
+    /** Runs every approved episode's saved transcript past [reader], to compare it with the approved ads. */
+    fun runEval(reader: AdReader) {
+        if (evalSet.runStatus.value?.running == true) return
+        evalSet.runStatus.value = EvalSet.RunStatus(true, "Starting…")
+        val request = OneTimeWorkRequestBuilder<EvalRunWorker>()
+            .setInputData(workDataOf(EvalRunWorker.KEY_READER to reader.name, EvalRunWorker.KEY_ASKED_AT to System.currentTimeMillis()))
+            .setConstraints(networkConstraints(wifiOnly = false)) // only text is sent
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork("eval-run", ExistingWorkPolicy.REPLACE, request)
     }
 
     /**
@@ -226,7 +246,8 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             )
             app.evalSet.removeEarly(id)
             done.edit().putLong(id, now).apply()
-            store.set(id, AdScan(AdScanStatus.DONE, result.segments, source = result.source, usage = result.usage, times = times))
+            store.set(id, AdScan(AdScanStatus.DONE, result.segments, source = result.source, usage = result.usage, times = times, reader = result.reader))
+            app.evalSet.addRun(id, result.segments, now, result.reader, result.source.name, result.usage, times.readMs)
             app.evalSet.saveTranscript(id, result.transcript)
             app.usage.add(
                 CostEntry(System.currentTimeMillis(), id, episode.title, episode.podcastTitle, result.source.name, result.usage,
@@ -289,6 +310,74 @@ class EvalTranscriptWorker(context: Context, params: WorkerParameters) : Corouti
         } catch (e: Exception) {
             if (runAttemptCount < 4) Result.retry() else Result.failure()
         }
+    }
+}
+
+/** Re-runs the eval set with one AI, a few episodes at a time. Each result is saved as it arrives. */
+class EvalRunWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext.appContainer
+        val set = app.evalSet
+        val reader = AdReader.valueOf(inputData.getString(KEY_READER) ?: return Result.failure())
+        val askedAt = inputData.getLong(KEY_ASKED_AT, 0)
+        val ready = set.cases.value.values.filter { it.transcript.isNotEmpty() }
+        // If Android stopped and restarted this, don't pay again for the ones already done.
+        val todo = ready.filter { c -> c.runs.none { !it.approved && it.ai == reader && it.at >= askedAt } }
+        val done = AtomicInteger(ready.size - todo.size)
+        val failed = AtomicInteger(0)
+        fun progress() { set.runStatus.value = EvalSet.RunStatus(true, "${reader.label}: ${done.get()} of ${ready.size} done…") }
+        progress()
+        val gate = Semaphore(3)
+        return try {
+            coroutineScope {
+                todo.map { case ->
+                    async {
+                        gate.withPermit {
+                            if (runOne(app, case, reader)) done.incrementAndGet() else failed.incrementAndGet()
+                            progress()
+                        }
+                    }
+                }.awaitAll()
+            }
+            set.runStatus.value = EvalSet.RunStatus(false, "${reader.label}: finished ${done.get()} of ${ready.size}" +
+                if (failed.get() > 0) ". The rest failed: try again later." else ".")
+            Result.success()
+        } catch (e: CancellationException) {
+            set.runStatus.value = null
+            throw e
+        } catch (e: AdDetectionException) { // a rejected key or no credit: the rest would fail too
+            set.runStatus.value = EvalSet.RunStatus(false, "Stopped after ${done.get()} of ${ready.size}. ${e.message}")
+            Result.failure()
+        }
+    }
+
+    private suspend fun runOne(app: AppContainer, case: EvalCase, reader: AdReader): Boolean {
+        repeat(3) { attempt ->
+            try {
+                val start = System.currentTimeMillis()
+                val (found, usage) = app.adDetector.rerun(case, reader, app.adScanner.keys)
+                val now = System.currentTimeMillis()
+                app.evalSet.addRun(case.episodeId, found, now, reader, null, usage, now - start)
+                app.usage.add(
+                    CostEntry(now, case.episodeId, case.episodeTitle, case.podcastTitle, "EVAL_RUN", usage, checks = 0,
+                        adMs = case.segments.sumOf { it.endMs - it.startMs })
+                )
+                return true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AdDetectionException) {
+                if ("declined" in e.message.orEmpty()) return false // just this episode
+                throw e
+            } catch (e: Exception) {
+                if (attempt < 2) kotlinx.coroutines.delay(5_000L * (attempt + 1))
+            }
+        }
+        return false
+    }
+
+    companion object {
+        const val KEY_READER = "reader"
+        const val KEY_ASKED_AT = "asked_at"
     }
 }
 

@@ -5,6 +5,9 @@ import kotlinx.coroutines.flow.StateFlow
 import app.podcatcher.ads.UsageTotals
 import app.podcatcher.ads.AdProvider
 import app.podcatcher.ads.AdReader
+import app.podcatcher.ads.EvalCase
+import app.podcatcher.ads.EvalSet
+import app.podcatcher.ads.summarise
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -63,7 +66,9 @@ fun SettingsScreen(
     credentials: ApiCredentials,
     settings: AppSettings,
     usageFlow: StateFlow<UsageTotals>,
-    evalCount: Int,
+    evalCases: Collection<EvalCase>,
+    evalStatus: EvalSet.RunStatus?,
+    onRunEval: (AdReader) -> Unit,
     onExportEval: () -> Unit,
     opmlStatus: String?,
     onImportOpml: (android.net.Uri) -> Unit,
@@ -196,17 +201,12 @@ fun SettingsScreen(
                     if (adKeysSaved) Text("Saved", modifier = Modifier.padding(start = 12.dp),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
-                Text("Eval set", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    if (evalCount == 0) "Empty. On an episode whose skips were right, tap \"Skips were right\" to add it. " +
-                        "These are used to test a different model against results you've approved."
-                    else "$evalCount episode${if (evalCount == 1) "" else "s"} whose skips you approved, kept on this phone " +
-                        "even after you delete the downloads. Export saves a copy, e.g. to Drive.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TextButton(onClick = onExportEval, enabled = evalCount > 0, modifier = Modifier.padding(bottom = 16.dp)) {
-                    Text("Export eval set")
+                val readerKey = when (provider.reader) {
+                    AdReader.DEEPSEEK -> credentials.deepseekKey
+                    AdReader.CLAUDE -> credentials.anthropicKey
+                    AdReader.OPENAI -> credentials.openaiKey
                 }
+                EvalSection(evalCases, evalStatus, provider.reader, hasKey = readerKey.isNotBlank(), onRunEval, onExportEval)
             } else Spacer(Modifier.height(24.dp))
             Text("Podcast Index API", style = MaterialTheme.typography.titleMedium)
             Text(
@@ -336,6 +336,49 @@ private fun ProviderDropdown(selected: AdProvider, onSelect: (AdProvider) -> Uni
         }
     }
     Spacer(Modifier.height(8.dp))
+}
+
+/** The approved episodes: compare AIs on them, and export the lot. */
+@Composable
+private fun EvalSection(
+    cases: Collection<EvalCase>, status: EvalSet.RunStatus?, reader: AdReader, hasKey: Boolean,
+    onRun: (AdReader) -> Unit, onExport: () -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val small = MaterialTheme.typography.bodySmall
+    val ready = cases.count { it.transcript.isNotEmpty() }
+    val running = status?.running == true
+    Text("Eval set", style = MaterialTheme.typography.titleSmall)
+    Text(
+        if (cases.isEmpty()) "Empty. On an episode whose skips were right, tap \"Skips were right\" to add it. " +
+            "These are used to test a different model against results you've approved."
+        else "${cases.size} episode${if (cases.size == 1) "" else "s"} whose skips you approved, kept on this phone even after you " +
+            "delete the downloads. Run them with another AI to compare: it reads the saved transcripts, so it costs about a penny " +
+            "an episode and doesn't change your skips.",
+        style = small, color = muted,
+    )
+    summarise(cases).forEach { s ->
+        Text(
+            (s.ai?.label ?: "AI not recorded") + if (s.approved) " (approved)" else "",
+            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp),
+        )
+        val sec = s.skippedSec.toLong()
+        Text(
+            listOfNotNull(
+                "${s.episodes} episode${if (s.episodes == 1) "" else "s"}",
+                "${s.ads} ad${if (s.ads == 1) "" else "s"}",
+                "${sec / 60}m ${sec % 60}s skipped",
+                if (s.approved) null else "${s.samePercent}% the same times",
+                s.findAdsUsd?.let { app.podcatcher.ads.Gbp.format(it) + " to find the ads" },
+            ).joinToString(" · "),
+            style = small, color = muted,
+        )
+    }
+    if (status != null) Text(status.text, style = small, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
+    Row(Modifier.padding(bottom = 16.dp)) {
+        TextButton(onClick = { onRun(reader) }, enabled = ready > 0 && hasKey && !running) { Text("Run with ${reader.label}") }
+        TextButton(onClick = onExport, enabled = cases.isNotEmpty() && !running) { Text("Export eval set") }
+    }
 }
 
 /** What ad checks have cost so far, estimated from token counts and list prices. */

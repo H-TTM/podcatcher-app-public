@@ -62,8 +62,8 @@ class AppContainer(private val app: Application) {
     val adDetector = AdDetector(app, http)
     val updates = UpdateChecker(app, http).also { u -> appScope.launch { u.check() } }
     val evalSet = EvalSet(app)
-    val adScanner = AdScanner(app, adStore, settings, credentials, evalSet)
-        .also { usage.fillAdLengths(adStore.scans.value) }
+    val adScanner = AdScanner(app, adStore, settings, credentials, evalSet, usage)
+        .also { usage.fillAdLengths(adStore.scans.value); evalSet.fillRuns(usage.entries.value) }
 
     // Created lazily on the main thread (DownloadManager must live on one looper).
     val media by lazy { MediaComponents(app) }

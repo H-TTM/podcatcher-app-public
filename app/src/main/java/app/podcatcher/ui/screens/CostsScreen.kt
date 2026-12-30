@@ -262,6 +262,7 @@ fun CostsScreen(entriesFlow: StateFlow<List<CostEntry>>) {
                     Column(Modifier.weight(1f)) {
                         Text(e.episodeTitle, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val sub = listOfNotNull(
+                            "Eval run".takeIf { e.source == "EVAL_RUN" },
                             e.podcastTitle.takeIf { it.isNotBlank() },
                             e.adMs.takeIf { it > 0 }?.let { "${duration(it)} of ads" },
                             e.times?.let { t -> t.listenMs ?: t.totalMs.takeIf { it > 0 } }?.let { "ready in ${waitText(it)}" },

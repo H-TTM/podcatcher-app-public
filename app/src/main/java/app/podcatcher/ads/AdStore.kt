@@ -33,7 +33,11 @@ enum class AdProvider(val label: String, val body: String, val usesGroq: Boolean
 }
 
 /** The model that finds the ads in the transcript. [service] is whose API key it needs. */
-enum class AdReader(val service: String) { DEEPSEEK("DeepSeek"), CLAUDE("Anthropic"), OPENAI("OpenAI") }
+enum class AdReader(val service: String, val label: String, val model: String) {
+    DEEPSEEK("DeepSeek", "DeepSeek", "deepseek-flash"),
+    CLAUDE("Anthropic", "Claude Haiku", "claude-haiku-5-5"),
+    OPENAI("OpenAI", "OpenAI", "gpt-6-luna"),
+}
 
 /** Where a running check is: step [step] of [steps], with a fraction when it can be measured. */
 data class ScanProgress(val step: Int, val steps: Int, val label: String, val fraction: Float? = null) {
@@ -64,6 +68,8 @@ data class AdScan(
     val source: AdSource? = null,
     val usage: Usage? = null,
     val times: ScanTimes? = null,
+    /** Which AI found the ads (null for checks made before this was recorded). */
+    val reader: AdReader? = null,
     /** Set while only the start has been checked (seconds covered); its ads are already skipped. */
     @kotlinx.serialization.Transient val partialUpToSec: Double? = null,
     /** Live progress while a check runs; never saved. */

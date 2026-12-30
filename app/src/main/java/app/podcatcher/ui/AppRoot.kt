@@ -129,6 +129,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
     val queueEnabled by container.settings.queueEnabled.collectAsStateWithLifecycle()
     val adScans by container.adStore.scans.collectAsStateWithLifecycle()
     val evalCases by container.evalSet.cases.collectAsStateWithLifecycle()
+    val evalStatus by container.evalSet.runStatus.collectAsStateWithLifecycle()
     val adSkipEnabled by container.settings.adSkipEnabled.collectAsStateWithLifecycle()
     val tabs = baseTabs + listOfNotNull(costsTab.takeIf { adSkipEnabled })
     val backStack by nav.currentBackStackEntryAsState()
@@ -237,7 +238,9 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
             composable("settings") { SettingsScreen(
                     container.credentials, container.settings,
                     container.usage.totals,
-                    evalCount = evalCases.size,
+                    evalCases = evalCases.values,
+                    evalStatus = evalStatus,
+                    onRunEval = container.adScanner::runEval,
                     onExportEval = { exportEvalSet(androidContext, container.evalSet.exportJson()) },
                     opmlStatus = opmlStatus,
                     onImportOpml = { uri ->

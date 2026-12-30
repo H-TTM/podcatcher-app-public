@@ -35,8 +35,6 @@ import java.util.concurrent.atomic.AtomicLong
 import java.io.IOException
 
 private const val GROQ_MODEL = "whisper-large-v3-turbo"
-private const val DEEPSEEK_MODEL = "deepseek-flash"
-private const val OPENAI_MODEL = "gpt-6-luna"
 
 /** Largest file sent in one go: under Groq's free-tier limit of about 25 MB. */
 private const val WHOLE_LIMIT = 24L * 1024 * 1024
@@ -247,7 +245,7 @@ class ChatReader private constructor(
             Prices.DEEPSEEK_INPUT_PER_M, Prices.DEEPSEEK_OUTPUT_PER_M,
         ) { system, user ->
             buildJsonObject {
-                put("model", DEEPSEEK_MODEL)
+                put("model", AdReader.DEEPSEEK.model)
                 // JSON mode needs the word "json" and an example of the shape in the prompt.
                 put("messages", messages(system + "\n\n" + JSON_INSTRUCTIONS, user))
                 putJsonObject("response_format") { put("type", "json_object") }
@@ -261,7 +259,7 @@ class ChatReader private constructor(
             Prices.OPENAI_INPUT_PER_M, Prices.OPENAI_OUTPUT_PER_M,
         ) { system, user ->
             buildJsonObject {
-                put("model", OPENAI_MODEL)
+                put("model", AdReader.OPENAI.model)
                 put("messages", messages(system, user))
                 putJsonObject("response_format") {
                     put("type", "json_schema")
