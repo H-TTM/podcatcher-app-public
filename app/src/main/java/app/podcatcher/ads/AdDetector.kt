@@ -380,7 +380,8 @@ class AdDetector(
             You find the advertising in podcast episodes so a player can skip it.
 
             Count as an ad: pre-roll, mid-roll and post-roll ad breaks; inserted ads read by someone other than the hosts; host-read sponsor segments ("this episode is brought to you by…", promo codes, "go to example.com slash…"); promos for other podcasts or shows; and pitches for the show's own paid membership, merch or tour.
-            Not an ad: the episode's actual content, including the hosts briefly thanking listeners or mentioning a sponsor in passing (under about 10 seconds), and the normal intro or outro of the show.
+            Not an ad: free shout-outs for listeners' small businesses, where the hosts read out messages listeners sent in about a business of their own or of someone they know. These are part of the show, even when they describe a product or give a website, so never include them. Paid sponsors read by the hosts are still ads.
+            Also not an ad: the episode's actual content, including the hosts briefly thanking listeners or mentioning a sponsor in passing (under about 10 seconds), and the normal intro or outro of the show.
 
             For each ad, start_seconds is the time of the first line of the ad, and end_seconds is the time of the first line after it ends (where the show resumes). Use the timestamps given in the transcript. Join back-to-back ads into one. sponsor names the advertiser(s), or "Ad break" when unclear.
             If there are no ads, return an empty list.
