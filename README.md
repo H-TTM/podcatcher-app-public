@@ -39,7 +39,7 @@ into **Settings** and stay on your phone.
   "Download & skip ads" for. With the default providers that's roughly 2–4p per episode.
   - **Groq** transcribes the audio: create a key at [console.groq.com/keys](https://console.groq.com/keys). The free tier is enough for most people.
   - **DeepSeek** finds the ads in the transcript: create a key at [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys) and top up a small balance (it's prepaid, so you can't overspend).
-  - Alternatively, Deepgram + Claude Haiku can be chosen in Settings (dearer).
+  - Prefer another AI? In Settings, **Checked by** also offers Claude Haiku ([key](https://platform.claude.com/settings/keys)) or OpenAI ([key](https://platform.openai.com/api-keys)) in place of DeepSeek, for about the same price. They need API credit: a Claude or ChatGPT subscription doesn't cover it. Deepgram + Claude Haiku is there too (dearer).
 - **Podcast Index** search: a free key from [api.podcastindex.org](https://api.podcastindex.org/signup).
 
 ## Features
@@ -50,7 +50,7 @@ into **Settings** and stay on your phone.
 - Background playback with notification, lock-screen, car and headphone controls; 30-second skips
 - Downloads for offline listening, with resume position per episode
 - Optional queue and listening history
-- Ad skipping: once an episode downloads, Groq transcribes it, DeepSeek marks the ads, and the player jumps over them with an Undo button. Feeds that publish a timed transcript skip
+- Ad skipping: once an episode downloads, Groq transcribes it, DeepSeek (or Claude Haiku or OpenAI) marks the ads, and the player jumps over them with an Undo button. Feeds that publish a timed transcript skip
   the transcription step.
 - Costs tab: what ad checks have cost (in pounds) and how much ad time they removed, by day, week or month
 

@@ -4,11 +4,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import app.podcatcher.ads.UsageTotals
 import app.podcatcher.ads.AdProvider
-import androidx.compose.material3.RadioButton
+import app.podcatcher.ads.AdReader
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -79,6 +83,7 @@ fun SettingsScreen(
     val adWifiOnly by settings.adWifiOnly.collectAsStateWithLifecycle()
     var deepgramKey by rememberSaveable { mutableStateOf(credentials.deepgramKey) }
     var anthropicKey by rememberSaveable { mutableStateOf(credentials.anthropicKey) }
+    var openaiKey by rememberSaveable { mutableStateOf(credentials.openaiKey) }
     var adKeysSaved by rememberSaveable { mutableStateOf(false) }
     var key by rememberSaveable { mutableStateOf(credentials.key) }
     var secret by rememberSaveable { mutableStateOf(credentials.secret) }
@@ -149,39 +154,40 @@ fun SettingsScreen(
             if (adSkip) {
                 SwitchRow("Only on Wi-Fi", "Each check uploads the downloaded episode, typically 25–60 MB an hour. With this on, checks wait until you are on Wi-Fi.", adWifiOnly, settings::setAdWifiOnly)
                 UsageCard(usage)
-                Text("Checked by", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
-                ProviderOption(
-                    "Groq + DeepSeek", "Groq transcribes with the open Whisper model, DeepSeek finds the ads. Roughly 3–4p an hour.",
-                    provider == AdProvider.GROQ_DEEPSEEK,
-                ) { settings.setAdProvider(AdProvider.GROQ_DEEPSEEK) }
-                ProviderOption(
-                    "Deepgram + Claude Haiku", "Deepgram transcribes, Claude finds the ads. Roughly 25–45p an hour.",
-                    provider == AdProvider.DEEPGRAM_CLAUDE,
-                ) { settings.setAdProvider(AdProvider.DEEPGRAM_CLAUDE) }
-                Spacer(Modifier.height(8.dp))
-                if (provider == AdProvider.GROQ_DEEPSEEK) {
+                ProviderDropdown(provider) { settings.setAdProvider(it); adKeysSaved = false }
+                if (provider.usesGroq) {
                     KeyField("Groq API key", groqKey) { groqKey = it; adKeysSaved = false }
                     TextButton(onClick = { uriHandler.openUri("https://console.groq.com/keys") }) { Text("Get a key at console.groq.com") }
-                    KeyField("DeepSeek API key", deepseekKey) { deepseekKey = it; adKeysSaved = false }
-                    Text(
-                        "DeepSeek is prepaid: you top up a balance, so you can't spend more than you've added.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(onClick = { uriHandler.openUri("https://platform.deepseek.com/api_keys") }) { Text("Get a key at platform.deepseek.com") }
                 } else {
                     KeyField("Deepgram API key", deepgramKey) { deepgramKey = it; adKeysSaved = false }
                     TextButton(onClick = { uriHandler.openUri("https://console.deepgram.com/signup") }) { Text("Get a key at deepgram.com") }
-                    KeyField("Anthropic API key", anthropicKey) { anthropicKey = it; adKeysSaved = false }
-                    TextButton(onClick = { uriHandler.openUri("https://platform.claude.com/settings/keys") }) { Text("Get a key at platform.claude.com") }
+                }
+                when (provider.reader) {
+                    AdReader.DEEPSEEK -> {
+                        KeyField("DeepSeek API key", deepseekKey) { deepseekKey = it; adKeysSaved = false }
+                        KeyNote("DeepSeek is prepaid: you top up a balance, so you can't spend more than you've added.")
+                        TextButton(onClick = { uriHandler.openUri("https://platform.deepseek.com/api_keys") }) { Text("Get a key at platform.deepseek.com") }
+                    }
+                    AdReader.CLAUDE -> {
+                        KeyField("Anthropic API key", anthropicKey) { anthropicKey = it; adKeysSaved = false }
+                        KeyNote("A Claude subscription doesn't cover this. Add credit to an Anthropic API account.")
+                        TextButton(onClick = { uriHandler.openUri("https://platform.claude.com/settings/keys") }) { Text("Get a key at platform.claude.com") }
+                    }
+                    AdReader.OPENAI -> {
+                        KeyField("OpenAI API key", openaiKey) { openaiKey = it; adKeysSaved = false }
+                        KeyNote("A ChatGPT subscription doesn't cover this. Add credit to an OpenAI API account.")
+                        TextButton(onClick = { uriHandler.openUri("https://platform.openai.com/api-keys") }) { Text("Get a key at platform.openai.com") }
+                    }
                 }
                 val changed = groqKey.trim() != credentials.groqKey || deepseekKey.trim() != credentials.deepseekKey ||
                     deepgramKey.trim() != credentials.deepgramKey ||
-                    anthropicKey.trim() != credentials.anthropicKey
+                    anthropicKey.trim() != credentials.anthropicKey || openaiKey.trim() != credentials.openaiKey
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 24.dp)) {
                     Button(
                         onClick = {
                             credentials.saveAdKeys(deepgramKey, anthropicKey)
                             credentials.saveGroqDeepSeekKeys(groqKey, deepseekKey)
+                            credentials.saveOpenAiKey(openaiKey)
                             adKeysSaved = true
                             onAdKeysSaved()
                         },
@@ -296,17 +302,40 @@ private fun KeyField(label: String, value: String, onChange: (String) -> Unit) {
 }
 
 @Composable
-private fun ProviderOption(title: String, body: String, selected: Boolean, onSelect: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onSelect).padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = onSelect)
-        Column(Modifier.padding(start = 4.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun KeyNote(text: String) =
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+/** Which pair of services checks for ads: one listens, the other finds the ads. */
+@Composable
+private fun ProviderDropdown(selected: AdProvider, onSelect: (AdProvider) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
+        OutlinedTextField(
+            value = selected.label,
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text("Checked by") },
+            supportingText = { Text("${selected.body} Roughly ${selected.hourCost} an hour.") },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
+        )
+        ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            AdProvider.entries.forEach { p ->
+                DropdownMenuItem(
+                    text = {
+                        Column(Modifier.padding(vertical = 8.dp)) {
+                            Text(p.label, style = MaterialTheme.typography.bodyLarge)
+                            Text("Roughly ${p.hourCost} an hour", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    trailingIcon = if (p == selected) ({ Icon(Icons.Filled.Check, "Selected") }) else null,
+                    onClick = { onSelect(p); open = false },
+                )
+            }
         }
     }
+    Spacer(Modifier.height(8.dp))
 }
 
 /** What ad checks have cost so far, estimated from token counts and list prices. */

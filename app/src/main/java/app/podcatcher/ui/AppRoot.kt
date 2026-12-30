@@ -1,6 +1,5 @@
 package app.podcatcher.ui
 
-import app.podcatcher.ads.AdProvider
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
 import android.net.Uri
@@ -319,10 +318,7 @@ fun AppRoot(container: AppContainer, player: PlayerController) {
             text = {
                 Text(
                     "Skip ads uses AI to find the ads in this episode after it downloads. " +
-                        when (provider) {
-                            AdProvider.GROQ_DEEPSEEK -> "With Groq and DeepSeek that's roughly 3–4p for an hour-long episode."
-                            AdProvider.DEEPGRAM_CLAUDE -> "With Deepgram and Claude that's roughly 25–45p for an hour-long episode."
-                        } +
+                        "With ${provider.label.replace(" + ", " and ")} that's roughly ${provider.hourCost} for an hour-long episode." +
                         if (!container.adScanner.isConfigured) "\n\nAdd your API key in Settings first, or the check will wait until you do." else ""
                 )
             },

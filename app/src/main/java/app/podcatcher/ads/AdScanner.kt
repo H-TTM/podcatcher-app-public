@@ -44,14 +44,11 @@ class AdScanner(
     private val prefs = context.getSharedPreferences("ad_requests", Context.MODE_PRIVATE)
 
     val keys: AdDetector.Keys
-        get() = AdDetector.Keys(credentials.groqKey, credentials.deepseekKey, credentials.deepgramKey, credentials.anthropicKey)
+        get() = AdDetector.Keys(credentials.groqKey, credentials.deepseekKey, credentials.deepgramKey, credentials.anthropicKey, credentials.openaiKey)
 
     /** Whether the chosen provider has the keys it needs. */
     val isConfigured: Boolean
-        get() = when (settings.adProvider.value) {
-            AdProvider.GROQ_DEEPSEEK -> credentials.groqKey.isNotBlank() && credentials.deepseekKey.isNotBlank()
-            AdProvider.DEEPGRAM_CLAUDE -> credentials.deepgramKey.isNotBlank() && credentials.anthropicKey.isNotBlank()
-        }
+        get() = keys.canUse(settings.adProvider.value)
 
     /** Checks queued since the app started, with the Wi-Fi setting they were queued under. */
     private val queued = ConcurrentHashMap<String, Boolean>()
@@ -66,7 +63,7 @@ class AdScanner(
         queued.remove(id)
         store.set(id, AdScan(AdScanStatus.WAITING, needsWifi = settings.adWifiOnly.value))
         // Check the first 10 minutes while the rest downloads, so it can be played straight away.
-        if (settings.adProvider.value == AdProvider.GROQ_DEEPSEEK && isConfigured) {
+        if (settings.adProvider.value.usesGroq && isConfigured) {
             val early = OneTimeWorkRequestBuilder<EarlyAdWorker>()
                 .setInputData(workDataOf(AdScanWorker.KEY_ID to id))
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -156,7 +153,7 @@ class AdScanner(
         fun waitingToRetry(e: Exception, attempt: Int, now: Long, needsWifi: Boolean, early: EarlyCheck?): AdScan {
             val message = e.message.orEmpty()
             val reason = when {
-                listOf("Groq", "DeepSeek", "Deepgram").any { message.startsWith(it) } -> message
+                listOf("Groq", "DeepSeek", "Deepgram", "Claude", "OpenAI").any { message.startsWith(it) } -> message
                 e is IOException -> "Connection problem"
                 else -> "Something went wrong"
             }
@@ -199,8 +196,7 @@ class AdScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }.getOrNull() ?: return Result.failure()
 
         val scanner = app.adScanner
-        val hasFeedPath = episode.transcriptUrl != null &&
-            (app.credentials.anthropicKey.isNotBlank() || app.credentials.deepseekKey.isNotBlank())
+        val hasFeedPath = episode.transcriptUrl != null && scanner.keys.readerFor(app.settings.adProvider.value) != null
         if (!scanner.isConfigured && !hasFeedPath) {
             store.set(id, AdScan(AdScanStatus.FAILED, error = "Add your API key in Settings"))
             return Result.failure()
@@ -352,7 +348,7 @@ class EarlyAdWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             kotlinx.coroutines.delay(2000)
         }
         val ep = episode ?: return
-        val early = app.adDetector.earlyCheck(ep, cache, app.adScanner.keys, bytes, EARLY_SEC.toDouble())
+        val early = app.adDetector.earlyCheck(ep, cache, app.settings.adProvider.value, app.adScanner.keys, bytes, EARLY_SEC.toDouble())
         val store = app.adStore
         if (store.get(id)?.status == AdScanStatus.DONE) return // the full check got there first
         app.evalSet.saveEarly(id, early)

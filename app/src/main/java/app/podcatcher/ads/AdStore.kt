@@ -19,7 +19,15 @@ enum class AdScanStatus { WAITING, ANALYSING, DONE, FAILED }
 enum class AdSource { FEED_TRANSCRIPT, DEEPGRAM, GROQ, GEMINI /* no longer offered; kept so old results still load */ }
 
 /** Which service handles episodes without a usable feed transcript. */
-enum class AdProvider { GROQ_DEEPSEEK, DEEPGRAM_CLAUDE }
+enum class AdProvider(val label: String, val body: String, val usesGroq: Boolean, val reader: AdReader, val hourCost: String) {
+    GROQ_DEEPSEEK("Groq + DeepSeek", "Groq transcribes with the open Whisper model, DeepSeek finds the ads.", true, AdReader.DEEPSEEK, "3–4p"),
+    GROQ_CLAUDE("Groq + Claude Haiku", "Groq transcribes with the open Whisper model, Claude finds the ads.", true, AdReader.CLAUDE, "3–4p"),
+    GROQ_OPENAI("Groq + OpenAI", "Groq transcribes with the open Whisper model, OpenAI's GPT-6 Luna finds the ads.", true, AdReader.OPENAI, "3–4p"),
+    DEEPGRAM_CLAUDE("Deepgram + Claude Haiku", "Deepgram transcribes, Claude finds the ads.", false, AdReader.CLAUDE, "25–45p"),
+}
+
+/** The model that finds the ads in the transcript. [service] is whose API key it needs. */
+enum class AdReader(val service: String) { DEEPSEEK("DeepSeek"), CLAUDE("Anthropic"), OPENAI("OpenAI") }
 
 /** Where a running check is: step [step] of [steps], with a fraction when it can be measured. */
 data class ScanProgress(val step: Int, val steps: Int, val label: String, val fraction: Float? = null) {

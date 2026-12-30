@@ -18,6 +18,9 @@ object Prices {
     const val DEEPSEEK_OUTPUT_PER_M = 1.20
     const val HAIKU_INPUT_PER_M = 0.10     // claude-haiku-5-5 (prompts up to 100K tokens)
     const val HAIKU_OUTPUT_PER_M = 0.50
+    const val HAIKU_LONG_PROMPT = 100_000L // above this many input tokens, both rates are five times higher
+    const val OPENAI_INPUT_PER_M = 0.10    // gpt-6-luna
+    const val OPENAI_OUTPUT_PER_M = 0.50
     const val DEEPGRAM_PER_MINUTE = 0.0043 // rough estimate; check deepgram.com/pricing
 }
 

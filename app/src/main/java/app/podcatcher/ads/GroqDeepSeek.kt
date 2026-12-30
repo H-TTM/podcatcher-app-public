@@ -36,6 +36,7 @@ import java.io.IOException
 
 private const val GROQ_MODEL = "whisper-large-v3-turbo"
 private const val DEEPSEEK_MODEL = "deepseek-flash"
+private const val OPENAI_MODEL = "gpt-6-luna"
 
 /** Largest file sent in one go: under Groq's free-tier limit of about 25 MB. */
 private const val WHOLE_LIMIT = 24L * 1024 * 1024
@@ -197,53 +198,95 @@ class GroqTranscriber(private val http: OkHttpClient) {
     }
 }
 
-/** DeepSeek (open-weight model, DeepSeek's own API) reads the transcript and returns the ads as JSON. */
-class DeepSeekReader(private val http: OkHttpClient) {
+/**
+ * Reads the transcript and returns the ads as JSON, with a model behind an OpenAI-style chat API:
+ * DeepSeek (open-weight model, DeepSeek's own API) or OpenAI itself.
+ */
+class ChatReader private constructor(
+    private val http: OkHttpClient,
+    private val name: String,
+    private val url: String,
+    private val topUpAt: String,
+    private val inputPerM: Double,
+    private val outputPerM: Double,
+    private val request: (system: String, user: String) -> JsonObject,
+) {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun findAds(systemPrompt: String, userPrompt: String, key: String): Pair<String, Usage> {
-        val body = buildJsonObject {
-            put("model", DEEPSEEK_MODEL)
-            put("messages", buildJsonArray {
-                add(buildJsonObject {
-                    put("role", "system")
-                    // JSON mode needs the word "json" and an example of the shape in the prompt.
-                    put("content", systemPrompt + "\n\n" + JSON_INSTRUCTIONS)
-                })
-                add(buildJsonObject { put("role", "user"); put("content", userPrompt) })
-            })
-            putJsonObject("response_format") { put("type", "json_object") }
-            put("max_tokens", 4000)
-            put("stream", false)
-        }.toString()
-        val request = Request.Builder()
-            .url("https://api.deepseek.com/chat/completions")
+        val call = Request.Builder()
+            .url(url)
             .header("Authorization", "Bearer $key")
-            .post(body.toRequestBody("application/json".toMediaType()))
+            .post(request(systemPrompt, userPrompt).toString().toRequestBody("application/json".toMediaType()))
             .build()
-        http.newCall(request).execute().use { r ->
+        http.newCall(call).execute().use { r ->
             val text = r.body?.string().orEmpty()
             when {
-                r.code == 401 -> throw AdDetectionException("DeepSeek key was rejected")
-                r.code == 402 -> throw AdDetectionException("DeepSeek balance is empty. Top up at platform.deepseek.com")
-                r.code == 429 || r.code == 503 -> throw IOException("DeepSeek is busy")
-                !r.isSuccessful -> throw IOException("DeepSeek error ${r.code}")
+                r.code == 401 -> throw AdDetectionException("$name key was rejected")
+                // OpenAI reports an empty balance as 429 insufficient_quota, DeepSeek as 402.
+                r.code == 402 || (r.code == 429 && "insufficient_quota" in text) ->
+                    throw AdDetectionException("$name balance is empty. Top up at $topUpAt")
+                r.code == 429 || r.code == 503 -> throw IOException("$name is busy")
+                !r.isSuccessful -> throw IOException("$name error ${r.code}")
             }
             val root = json.parseToJsonElement(text).jsonObject
-            val choice = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
-            val content = choice?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
-            if (content.isBlank()) throw IOException("DeepSeek returned an empty answer") // retried by the worker
+            val message = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject?.get("message")?.jsonObject
+            if (!message?.get("refusal")?.jsonPrimitive?.contentOrNull.isNullOrBlank()) throw AdDetectionException("$name declined this episode")
+            val content = message?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (content.isBlank()) throw IOException("$name returned an empty answer") // retried by the worker
             val usage = root["usage"] as? JsonObject
             val input = usage?.get("prompt_tokens")?.jsonPrimitive?.longOrNull ?: 0
             val output = usage?.get("completion_tokens")?.jsonPrimitive?.longOrNull ?: 0
-            val cost = input * Prices.DEEPSEEK_INPUT_PER_M / 1e6 + output * Prices.DEEPSEEK_OUTPUT_PER_M / 1e6
-            return content to Usage(inputTokens = input, outputTokens = output, costUsd = cost)
+            return content to Usage(inputTokens = input, outputTokens = output, costUsd = input * inputPerM / 1e6 + output * outputPerM / 1e6)
         }
     }
 
-    private companion object {
-        const val JSON_INSTRUCTIONS = """Reply with json only, in exactly this shape:
+    companion object {
+        fun deepSeek(http: OkHttpClient) = ChatReader(
+            http, "DeepSeek", "https://api.deepseek.com/chat/completions", "platform.deepseek.com",
+            Prices.DEEPSEEK_INPUT_PER_M, Prices.DEEPSEEK_OUTPUT_PER_M,
+        ) { system, user ->
+            buildJsonObject {
+                put("model", DEEPSEEK_MODEL)
+                // JSON mode needs the word "json" and an example of the shape in the prompt.
+                put("messages", messages(system + "\n\n" + JSON_INSTRUCTIONS, user))
+                putJsonObject("response_format") { put("type", "json_object") }
+                put("max_tokens", 4000)
+                put("stream", false)
+            }
+        }
+
+        fun openAi(http: OkHttpClient) = ChatReader(
+            http, "OpenAI", "https://api.openai.com/v1/chat/completions", "platform.openai.com",
+            Prices.OPENAI_INPUT_PER_M, Prices.OPENAI_OUTPUT_PER_M,
+        ) { system, user ->
+            buildJsonObject {
+                put("model", OPENAI_MODEL)
+                put("messages", messages(system, user))
+                putJsonObject("response_format") {
+                    put("type", "json_schema")
+                    putJsonObject("json_schema") {
+                        put("name", "ads")
+                        put("strict", true)
+                        put("schema", Json.parseToJsonElement(ADS_SCHEMA))
+                    }
+                }
+                put("max_completion_tokens", 16000) // includes the model's thinking
+                put("store", false)
+            }
+        }
+
+        private fun messages(system: String, user: String) = buildJsonArray {
+            add(buildJsonObject { put("role", "system"); put("content", system) })
+            add(buildJsonObject { put("role", "user"); put("content", user) })
+        }
+
+        private const val JSON_INSTRUCTIONS = """Reply with json only, in exactly this shape:
 {"ads": [{"start_seconds": 312.4, "end_seconds": 401.0, "sponsor": "Example Brand"}]}
 Use {"ads": []} when there are no ads."""
+
+        private const val ADS_SCHEMA = """{"type": "object", "additionalProperties": false, "required": ["ads"], "properties": {"ads":
+{"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["start_seconds", "end_seconds", "sponsor"],
+"properties": {"start_seconds": {"type": "number"}, "end_seconds": {"type": "number"}, "sponsor": {"type": "string"}}}}}}"""
     }
 }

@@ -13,14 +13,17 @@ class ApiCredentials(context: Context) {
     fun save(key: String, secret: String) =
         prefs.edit().putString(KEY, key.trim()).putString(SECRET, secret.trim()).apply()
 
-    /** Keys for ad skipping: Deepgram transcribes, Claude finds the ads. */
+    /** Keys for ad skipping: Groq or Deepgram transcribes; DeepSeek, Claude or OpenAI finds the ads. */
     val deepgramKey: String get() = prefs.getString(DEEPGRAM, null).orEmpty()
     val anthropicKey: String get() = prefs.getString(ANTHROPIC, null).orEmpty()
     val groqKey: String get() = prefs.getString(GROQ, null).orEmpty()
     val deepseekKey: String get() = prefs.getString(DEEPSEEK, null).orEmpty()
+    val openaiKey: String get() = prefs.getString(OPENAI, null).orEmpty()
 
     fun saveGroqDeepSeekKeys(groq: String, deepseek: String) =
         prefs.edit().putString(GROQ, groq.trim()).putString(DEEPSEEK, deepseek.trim()).apply()
+
+    fun saveOpenAiKey(openai: String) = prefs.edit().putString(OPENAI, openai.trim()).apply()
 
     fun saveAdKeys(deepgram: String, anthropic: String) =
         prefs.edit().putString(DEEPGRAM, deepgram.trim()).putString(ANTHROPIC, anthropic.trim()).apply()
@@ -32,5 +35,6 @@ class ApiCredentials(context: Context) {
         const val ANTHROPIC = "anthropic_key"
         const val GROQ = "groq_key"
         const val DEEPSEEK = "deepseek_key"
+        const val OPENAI = "openai_key"
     }
 }
